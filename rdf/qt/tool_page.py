@@ -38,6 +38,7 @@ from rdf.core import config, settings
 from rdf.core.fitz_lock import FITZ_LOCK
 from rdf.pdftools import jobs, ops, sources
 from rdf.qt import icons
+from rdf.qt.area_picker import AreaPicker, page_sizes
 from rdf.qt.busy import Responsive
 from rdf.qt.crop_picker import CropPicker, first_page_size_mm
 from rdf.qt.page_picker import PagePicker
@@ -186,6 +187,8 @@ class ToolPage(QWidget):
         self.crop = None  # Cortar margens: a página grande com o retângulo do corte
         self._crop_source = None
         self._syncing_crop = False
+        self.areas = None  # Tarjar dados: as áreas desenhadas com o mouse
+        self._areas_source = None
         self.preview_path = None
         self.preview_loader = ThumbnailLoader(self)
         self.preview_loader.ready.connect(self._on_preview_image)
@@ -383,6 +386,14 @@ class ToolPage(QWidget):
             self.crop = CropPicker()
             column.addWidget(self.crop, 1)
             body.addLayout(column, 1)
+        elif tool.area_picker:
+            column = QVBoxLayout()
+            column.setSpacing(10)
+            self.tree.setMaximumHeight(84)
+            column.addWidget(self.tree)
+            self.areas = AreaPicker()
+            column.addWidget(self.areas, 1)
+            body.addLayout(column, 1)
         else:
             body.addWidget(self.tree, 1)
 
@@ -403,7 +414,7 @@ class ToolPage(QWidget):
         side.addWidget(self.preview_caption)
         side.addStretch(1)
         body.addWidget(self.preview_side, 0, Qt.AlignTop)
-        if self.picker is not None or self.crop is not None:
+        if self.picker is not None or self.crop is not None or self.areas is not None:
             self.preview_side.hide()  # as miniaturas (ou a página do corte) já mostram as páginas
         layout.addLayout(body, 1)
         return page
@@ -648,8 +659,33 @@ class ToolPage(QWidget):
                 return
             self.crop.load(pdf, *size)
 
+    def refresh_areas(self, path=None):
+        """Mostra para desenhar as áreas a página do arquivo escolhido na lista (ou o primeiro)."""
+        if self.areas is None:
+            return
+        if not self.files:
+            self._areas_source = None
+            self.areas.clear()
+            return
+        path = path if path in self.files else self.files[0]
+        pdf = self.cache.pdf_for(path)
+        details = self.info.get(path, {})
+        if (path, pdf) == self._areas_source:
+            return
+        self._areas_source = (path, pdf)
+        if details.get('locked'):
+            self.areas.clear('PDF protegido por senha: use "Desbloquear PDF" antes.')
+        elif pdf is None or not details.get('pages'):
+            self.areas.clear('A página aparece depois de processar (documento do Office).')
+        else:
+            try:
+                self.areas.load(pdf, page_sizes(pdf))
+            except Exception as exc:  # arquivo sumiu ou danificado: a ferramenta avisa ao rodar
+                self.areas.clear(f'Prévia indisponível: {exc}')
+
     def refresh_picker(self):
         self.refresh_crop()
+        self.refresh_areas()
         if self.picker is None:
             return
         if not self.files:
@@ -826,6 +862,8 @@ class ToolPage(QWidget):
         selected = self.selected_paths()
         if selected and self.crop is not None:
             self.refresh_crop(selected[0])
+        elif selected and self.areas is not None:
+            self.refresh_areas(selected[0])
         elif selected and self.picker is None:
             self.show_preview(selected[0])
 
@@ -1001,7 +1039,9 @@ class ToolPage(QWidget):
         self.start_worker(job_list, values)
 
     def extra_values(self, values):
-        """Valores que uma tela própria acrescenta aos das opções antes de executar (a padrão não muda nada)."""
+        """Valores que vão para a operação além das opções: as áreas desenhadas na tarja."""
+        if self.areas is not None:
+            return {**values, 'areas': self.areas.areas()}
         return values
 
     def on_run_clicked(self):
@@ -1119,6 +1159,8 @@ class ToolPage(QWidget):
             self.picker.loader.cancel()
         if self.crop is not None:
             self.crop.loader.cancel()
+        if self.areas is not None:
+            self.areas.loader.cancel()
         self.cache.clear()
 
     @staticmethod
@@ -1134,7 +1176,9 @@ class ToolPage(QWidget):
             self.narrow = narrow
             self.back_button.set_compact(narrow)
             # As miniaturas e a página do corte já mostram as páginas: a prévia pequena nunca volta nelas.
-            self.preview_side.setVisible(not narrow and self.picker is None and self.crop is None)
+            self.preview_side.setVisible(
+                not narrow and self.picker is None and self.crop is None and self.areas is None
+            )
             self.arrange_bar(narrow)
             self.options_card.setFixedWidth(OPTIONS_NARROW if narrow else OPTIONS_WIDTH)
 

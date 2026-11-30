@@ -7,6 +7,7 @@ Ferramenta interna de automacao documental com OCR, classificacao, revisao human
 
 ALTERACOES DESTA EDICAO (4.3.0)
 - Cortar margens com o mouse: a pagina aparece grande, com um retangulo que se arrasta pelos cantos e bordas; os campos em mm se preenchem sozinhos.
+- Tarjar dados com o mouse: desenhe areas sobre a pagina para apagar de verdade o que estiver embaixo, inclusive em folhas escaneadas.
 - Correcao: a previa pequena voltava nas telas de miniaturas ao redimensionar a janela.
 
 ALTERACOES DA EDICAO 4.2.0

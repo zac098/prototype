@@ -104,7 +104,7 @@ class CanvasTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_QT, 'PySide6 não instalado')
-class CropToolTests(unittest.TestCase):
+class WindowCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = create_app([])
@@ -141,6 +141,8 @@ class CropToolTests(unittest.TestCase):
             self.app.processEvents()
             time.sleep(0.02)
 
+
+class CropToolTests(WindowCase):
     def test_the_page_shows_big_and_the_box_follows_the_fields(self):
         page = self.window.open_tool('crop')
         page.add_paths([str(self.pdf)])
@@ -184,3 +186,67 @@ class CropToolTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(HAS_QT, 'PySide6 não instalado')
+class AreaToolTests(WindowCase):
+    """Tarjar dados: áreas desenhadas com o mouse sobre a página."""
+
+    def open_redact(self):
+        page = self.window.open_tool('redact')
+        page.add_paths([str(self.pdf)])
+        canvas = page.areas.canvas
+        self.wait_until(lambda: canvas.image is not None)
+        return page, canvas
+
+    def draw(self, canvas, fx0, fy0, fx1, fy1):
+        page_rect = canvas.page_rect()
+
+        def point(fx, fy):
+            return QPoint(
+                int(page_rect.left() + fx * page_rect.width()), int(page_rect.top() + fy * page_rect.height())
+            )
+
+        drag(canvas, point(fx0, fy0), point(fx1, fy1))
+
+    def test_dragging_on_the_page_draws_an_area_and_the_x_removes_it(self):
+        page, canvas = self.open_redact()
+        self.assertTrue(page.preview_side.isHidden())
+        self.draw(canvas, 0.1, 0.1, 0.5, 0.2)
+        areas = page.areas.areas()
+        self.assertEqual(len(areas), 1)
+        index, x0, y0, x1, y1 = areas[0]
+        self.assertEqual(index, 0)
+        self.assertAlmostEqual(x0, 0.1, delta=0.02)
+        self.assertAlmostEqual(y1, 0.2, delta=0.02)
+        self.assertEqual(page.extra_values({})['areas'], areas)  # vão para a operação
+        close = canvas.close_rect(canvas.to_screen(list(areas[0]))).center().toPoint()
+        drag(canvas, close, close)  # clique no X
+        self.assertEqual(page.areas.areas(), [])
+
+    def test_a_click_without_dragging_draws_nothing(self):
+        page, canvas = self.open_redact()
+        self.draw(canvas, 0.3, 0.3, 0.3, 0.3)
+        self.assertEqual(page.areas.areas(), [])
+
+    def test_dragging_an_area_moves_it(self):
+        page, canvas = self.open_redact()
+        self.draw(canvas, 0.1, 0.1, 0.3, 0.2)
+        before = page.areas.areas()[0]
+        self.draw(canvas, 0.2, 0.15, 0.4, 0.35)  # arrasta pelo meio da área
+        after = page.areas.areas()
+        self.assertEqual(len(after), 1)
+        self.assertGreater(after[0][1], before[1])
+        self.assertAlmostEqual(after[0][3] - after[0][1], before[3] - before[1], delta=0.01)  # mesmo tamanho
+
+    def test_the_tool_blacks_out_what_was_drawn(self):
+        page, canvas = self.open_redact()
+        self.draw(canvas, 0.05, 0.05, 0.6, 0.15)  # sobre o texto "Folha"
+        page.widgets['cpf'].setChecked(False)
+        target = self.tmp / 'tarjado.pdf'
+        with mock.patch('rdf.qt.tool_page.QFileDialog.getSaveFileName', return_value=(str(target), '')):
+            page.run()
+        self.wait_until(lambda: not page.running)
+        self.assertEqual(page.message.property('tone'), 'ok', page.message.text())
+        with fitz.open(target) as document:
+            self.assertNotIn('Folha', document[0].get_text())
