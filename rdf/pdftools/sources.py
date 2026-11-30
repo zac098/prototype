@@ -38,6 +38,7 @@ from rdf.pdftools.formats import (
     TEXT_EXTENSIONS,
     WORD_EXTENSIONS,
     extension,
+    file_dialog_filters,
     is_supported,
 )
 
@@ -52,6 +53,7 @@ __all__ = [  # os formatos continuam acessíveis por aqui (sources.ALL_EXTENSION
     'TEXT_EXTENSIONS',
     'WORD_EXTENSIONS',
     'extension',
+    'file_dialog_filters',
     'is_supported',
 ]
 
@@ -172,24 +174,6 @@ def kind_label(path):
     if ext in OFFICE_APPS:
         return OFFICE_APPS[ext][0]
     return ext.lstrip('.').upper()
-
-
-def file_dialog_filters():
-    """Filtros da janela de escolher arquivos, do mais abrangente ao mais específico."""
-
-    def pattern(extensions):
-        return ' '.join(f'*{ext}' for ext in sorted(extensions))
-
-    return ';;'.join(
-        [
-            f'Todos os suportados ({pattern(ALL_EXTENSIONS)})',
-            'Arquivos PDF (*.pdf)',
-            f'Imagens ({pattern(IMAGE_EXTENSIONS)})',
-            f'Documentos do Office ({pattern(OFFICE_EXTENSIONS)})',
-            f'Texto e HTML ({pattern(TEXT_EXTENSIONS | HTML_EXTENSIONS)})',
-            'Todos os arquivos (*.*)',
-        ]
-    )
 
 
 def office_error(path, detail=''):

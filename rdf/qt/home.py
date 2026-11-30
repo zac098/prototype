@@ -2,10 +2,12 @@
 
 As ferramentas aparecem agrupadas por categoria; antes delas, as favoritas (estrela) e as usadas recentemente.
 Filtros por categoria logo acima da lista. Pelo teclado: Ctrl+F vai para a busca, Enter abre o primeiro resultado,
-a seta para baixo entra na lista e as setas andam entre as ferramentas.
+a seta para baixo entra na lista e as setas andam entre as ferramentas. Arquivos soltos aqui vão para a janela, que
+pergunta com qual ferramenta abri-los.
 """
 
-from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QGridLayout,
@@ -22,7 +24,7 @@ from rdf import APP_VERSION
 from rdf.core import settings
 from rdf.pdftools.registry import CATEGORIES, NEW_TOOLS, TOOLS_BY_ID, search_tools
 from rdf.qt import icons, theme
-from rdf.qt.updater import UpdateBanner
+from rdf.qt.updater import UpdateBanner, WhatsNewBanner
 from rdf.qt.widgets import BrandMark, SearchBar, SmoothScrollArea, ToolRow, icon_button
 
 COLUMN_MIN_WIDTH = 330
@@ -44,6 +46,9 @@ class HomePage(QWidget):
     shortcutsRequested = Signal()
     updatesRequested = Signal()  # "Procurar atualizações" no menu de ajuda
     updateRequested = Signal()  # "Atualizar…" no aviso de versão nova
+    whatsNewRequested = Signal()  # "Ver novidades" (aviso depois de atualizar) ou Ajuda > Novidades desta versão
+    filesDropped = Signal(list)  # caminhos dos arquivos soltos na tela inicial
+    openFilesRequested = Signal()  # Ctrl+O: escolher arquivos e depois a ferramenta
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -59,12 +64,16 @@ class HomePage(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self._build_header())
-        banner_row = QHBoxLayout()
-        banner_row.setContentsMargins(SIDE_MARGIN, 4, SIDE_MARGIN, 2)
+        banners = QVBoxLayout()
+        banners.setContentsMargins(SIDE_MARGIN, 4, SIDE_MARGIN, 2)
+        banners.setSpacing(8)
+        self.whats_new_banner = WhatsNewBanner()
+        self.whats_new_banner.notesRequested.connect(self.whatsNewRequested)
+        banners.addWidget(self.whats_new_banner)
         self.update_banner = UpdateBanner()
         self.update_banner.updateRequested.connect(self.updateRequested)
-        banner_row.addWidget(self.update_banner)
-        outer.addLayout(banner_row)
+        banners.addWidget(self.update_banner)
+        outer.addLayout(banners)
 
         self.scroll = SmoothScrollArea()
         outer.addWidget(self.scroll, 1)
@@ -104,6 +113,19 @@ class HomePage(QWidget):
         self.search.moveDown.connect(self.focus_first)
         theme.manager().changed.connect(self.update_theme_button)
         self.refresh()
+
+        # Arrastar arquivos do Explorer para cá: um aviso cobre a tela enquanto eles estão por cima.
+        self.setAcceptDrops(True)
+        self.search.edit.setAcceptDrops(False)  # senão o caminho do arquivo viraria texto na busca
+        self.drop_hint = QLabel('Solte os arquivos para escolher a ferramenta', self)
+        self.drop_hint.setObjectName('dropHint')
+        self.drop_hint.setAlignment(Qt.AlignCenter)
+        self.drop_hint.setWordWrap(True)
+        self.drop_hint.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.drop_hint.hide()
+        # Ctrl+O aqui escolhe os arquivos primeiro (nas ferramentas, o mesmo atalho adiciona arquivos à lista).
+        open_files = QShortcut(QKeySequence('Ctrl+O'), self, activated=self.openFilesRequested.emit)
+        open_files.setContext(Qt.WidgetWithChildrenShortcut)
 
     # ---- montagem ------------------------------------------------------------------------
     def _build_header(self):
@@ -193,11 +215,14 @@ class HomePage(QWidget):
         return menu
 
     def show_theme_menu(self):
-        self.theme_menu().exec(self.theme_button.mapToGlobal(QPoint(0, self.theme_button.height())))
+        menu = self.theme_menu()
+        menu.exec(self.theme_button.mapToGlobal(QPoint(0, self.theme_button.height())))
+        menu.deleteLater()  # um menu novo a cada clique: sem isto, todos ficariam guardados na tela
 
     def help_menu(self):
         menu = QMenu(self)
         menu.addAction('Atalhos do teclado\tF1', self.shortcutsRequested.emit)
+        menu.addAction('Novidades desta versão', self.whatsNewRequested.emit)
         menu.addAction('Procurar atualizações', self.updatesRequested.emit)
         menu.addAction('Sobre o RDF', self.aboutRequested.emit)
         return menu
@@ -206,8 +231,49 @@ class HomePage(QWidget):
         """Mostra o aviso de versão nova no topo da tela inicial."""
         self.update_banner.show_release(release)
 
+    def show_whats_new(self, version):
+        """Mostra o aviso "RDF atualizado para a versão X" (só na primeira abertura depois de atualizar)."""
+        self.whats_new_banner.show_version(version)
+
+    # ---- arrastar e soltar ---------------------------------------------------------------
+    @staticmethod
+    def dropped_paths(event):
+        mime = event.mimeData()
+        if not mime.hasUrls():
+            return []
+        return [url.toLocalFile() for url in mime.urls() if url.isLocalFile() and url.toLocalFile()]
+
+    def dragEnterEvent(self, event):
+        if self.dropped_paths(event):
+            event.acceptProposedAction()
+            self.set_dragging(True)
+
+    def dragMoveEvent(self, event):
+        if self.dropped_paths(event):
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.set_dragging(False)
+
+    def dropEvent(self, event):
+        self.set_dragging(False)
+        paths = self.dropped_paths(event)
+        if paths:
+            event.acceptProposedAction()
+            # O menu de escolha abre depois que o arrastar termina: no Windows, o Explorer fica travado até o
+            # dropEvent voltar, e um menu aberto aqui dentro o deixaria preso enquanto o usuário escolhe.
+            QTimer.singleShot(0, self, lambda: self.filesDropped.emit(paths))
+
+    def set_dragging(self, value):
+        if value:
+            self.drop_hint.setGeometry(self.rect().adjusted(SIDE_MARGIN, 72, -SIDE_MARGIN, -SIDE_MARGIN))
+            self.drop_hint.raise_()
+        self.drop_hint.setVisible(value)
+
     def show_help_menu(self):
-        self.help_menu().exec(self.help_button.mapToGlobal(QPoint(0, self.help_button.height())))
+        menu = self.help_menu()
+        menu.exec(self.help_button.mapToGlobal(QPoint(0, self.help_button.height())))
+        menu.deleteLater()
 
     # ---- busca e filtros -----------------------------------------------------------------
     def set_query(self, text):

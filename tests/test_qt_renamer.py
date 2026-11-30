@@ -228,7 +228,10 @@ class LoadingTests(RenamerCase):
         def drop(paths):
             mime = QMimeData()
             mime.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
-            self.page.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+            event = QDropEvent(QPointF(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            self.page.dropEvent(event)
+            self.assertTrue(event.isAccepted())  # o arrastar termina na hora (no Windows, o Explorer espera por isso)
+            self.app.processEvents()  # os arquivos entram logo depois, já fora do arrastar
 
         pdf = make_pdf(self.tmp / 'solto' / 'folha1.pdf')
         drop([pdf])
@@ -241,8 +244,20 @@ class LoadingTests(RenamerCase):
     def test_dropping_is_ignored_while_analyzing(self):
         self.page.analysis_running = True
         self.page.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, QMimeData(), Qt.LeftButton, Qt.NoModifier))
+        self.app.processEvents()
         self.assertEqual(self.messages, [])
         self.page.analysis_running = False
+
+    def test_files_dropped_while_an_analysis_starts_wait_for_nothing(self):
+        """Solto antes de a análise começar e tratado depois que ela começou: o arquivo não entra no meio dela."""
+        pdf = make_pdf(self.tmp / 'solto' / 'tarde.pdf')
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(pdf))])
+        self.page.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+        self.page.analysis_running = True
+        self.app.processEvents()
+        self.page.analysis_running = False
+        self.assertEqual(self.page.batch.files, [])
 
 
 class AnalysisTests(RenamerCase):

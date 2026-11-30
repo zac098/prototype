@@ -12,7 +12,7 @@ import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -98,10 +98,14 @@ class _Worker(QObject):
         A operação roda sob a trava do PyMuPDF: ele não aceita duas threads ao mesmo tempo, e a prévia, as miniaturas
         e o renomeador também o usam em segundo plano."""
 
+        # "Imagem para PDF" trabalha com as próprias imagens: convertidas antes, viravam PDFs que ela não abre
+        # ("não é uma imagem válida").
+        convert = self.cache is not None and getattr(self.tool, 'inputs', 'pdf') != 'image'
+
         def run(source, dest, values, progress):
             if self.cancel_event.is_set():
                 raise jobs.Cancelled
-            resolved = source if self.cache is None else self.cache.resolve(source, progress)
+            resolved = self.cache.resolve(source, progress) if convert else source
             with FITZ_LOCK:
                 return self.tool.run(resolved, dest, values, progress)
 
@@ -871,8 +875,15 @@ class ToolPage(QWidget):
     def dropEvent(self, event):
         self._set_dragging(False)
         if not self.running:
-            self.add_paths([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
+            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
             event.acceptProposedAction()
+            # Adiciona depois que o arrastar termina: no Windows, o Explorer fica travado até o dropEvent voltar, e
+            # conferir muitos arquivos (ou converter documentos) leva alguns segundos.
+            QTimer.singleShot(0, self, lambda: self.add_dropped(paths))
+
+    def add_dropped(self, paths):
+        if not self.running:
+            self.add_paths(paths)
 
     def _set_dragging(self, value):
         self.dropzone.setProperty('dragging', value)

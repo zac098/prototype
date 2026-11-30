@@ -133,14 +133,13 @@ class UpdateController(QObject):
             self.failed.emit(message)
 
 
-class UpdateBanner(QFrame):
-    """Faixa discreta no topo da tela inicial: há versão nova. "Atualizar" abre os detalhes; o X esconde até a
-    próxima vez que o RDF abrir."""
+class NoticeBanner(QFrame):
+    """Faixa discreta no topo da tela inicial, com um botão de ação e o X que a esconde."""
 
-    updateRequested = Signal()
+    actionRequested = Signal()
     dismissed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, subtitle, action, close_tip, close_name, parent=None):
         super().__init__(parent)
         self.setObjectName('updateBanner')
         row = QHBoxLayout(self)
@@ -154,36 +153,112 @@ class UpdateBanner(QFrame):
         texts.setSpacing(1)
         self.title = QLabel('')
         self.title.setObjectName('rowTitle')
-        self.subtitle = QLabel('Melhorias e correções. A atualização leva cerca de um minuto e mantém suas escolhas.')
+        self.subtitle = QLabel(subtitle)
         self.subtitle.setObjectName('rowDescription')
         self.subtitle.setWordWrap(True)
         texts.addWidget(self.title)
         texts.addWidget(self.subtitle)
         row.addLayout(texts, 1)
-        self.update_button = QPushButton('Atualizar…')
-        self.update_button.setProperty('variant', 'primary')
-        self.update_button.setProperty('size', 'small')
-        self.update_button.setCursor(Qt.PointingHandCursor)
-        self.update_button.clicked.connect(self.updateRequested)
-        row.addWidget(self.update_button, 0, Qt.AlignVCenter)
+        self.action_button = QPushButton(action)
+        self.action_button.setProperty('variant', 'primary')
+        self.action_button.setProperty('size', 'small')
+        self.action_button.setCursor(Qt.PointingHandCursor)
+        self.action_button.clicked.connect(self.actionRequested)
+        row.addWidget(self.action_button, 0, Qt.AlignVCenter)
         self.close_button = QToolButton()
         self.close_button.setObjectName('searchClear')
         self.close_button.setText('×')
         self.close_button.setCursor(Qt.PointingHandCursor)
-        self.close_button.setToolTip('Lembrar na próxima vez que o RDF abrir')
-        self.close_button.setAccessibleName('Fechar o aviso de atualização')
+        self.close_button.setToolTip(close_tip)
+        self.close_button.setAccessibleName(close_name)
         self.close_button.clicked.connect(self._dismiss)
         row.addWidget(self.close_button, 0, Qt.AlignVCenter)
         self.hide()
 
-    def show_release(self, release):
-        self.title.setText(f'Nova versão do RDF: {release.version}')
-        self.setAccessibleName(f'Nova versão do RDF disponível: {release.version}')
+    def show_title(self, text):
+        self.title.setText(text)
+        self.setAccessibleName(text)
         self.show()
 
     def _dismiss(self):
         self.hide()
         self.dismissed.emit()
+
+
+class UpdateBanner(NoticeBanner):
+    """Há versão nova. "Atualizar" abre os detalhes; o X esconde até a próxima vez que o RDF abrir."""
+
+    def __init__(self, parent=None):
+        super().__init__(
+            'Melhorias e correções. A atualização leva cerca de um minuto e mantém suas escolhas.',
+            'Atualizar…',
+            'Lembrar na próxima vez que o RDF abrir',
+            'Fechar o aviso de atualização',
+            parent,
+        )
+        self.update_button = self.action_button
+        self.updateRequested = self.actionRequested
+
+    def show_release(self, release):
+        self.show_title(f'Nova versão do RDF: {release.version}')
+
+
+class WhatsNewBanner(NoticeBanner):
+    """O RDF acabou de ser atualizado (aparece só na primeira abertura de cada versão). "Ver novidades" mostra o que
+    mudou."""
+
+    def __init__(self, parent=None):
+        super().__init__(
+            'Veja o que mudou nesta versão.',
+            'Ver novidades',
+            'Fechar',
+            'Fechar o aviso de versão atualizada',
+            parent,
+        )
+        self.notesRequested = self.actionRequested
+
+    def show_version(self, version):
+        self.show_title(f'RDF atualizado para a versão {version}')
+
+
+class WhatsNewDialog(QDialog):
+    """As novidades da versão em uso (a seção dela no histórico de alterações que vai junto no executável)."""
+
+    def __init__(self, version, notes, headline='', parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Novidades do RDF')
+        self.setModal(True)
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(10)
+        title = QLabel(f'Novidades da versão {version}')
+        title.setObjectName('dialogTitle')
+        layout.addWidget(title)
+        if headline:
+            lead = QLabel(headline)
+            lead.setObjectName('pageLead')
+            lead.setWordWrap(True)
+            layout.addWidget(lead)
+        self.notes = QTextBrowser()
+        self.notes.setObjectName('releaseNotes')
+        self.notes.setOpenExternalLinks(True)
+        self.notes.setMarkdown(notes or 'Melhorias e correções.')
+        self.notes.setMinimumHeight(240)
+        layout.addWidget(self.notes, 1)
+        buttons = QHBoxLayout()
+        history = QPushButton('Todas as versões')
+        history.setToolTip('Abre a página das versões do RDF no navegador')
+        history.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(updates.ALL_RELEASES_PAGE)))
+        buttons.addWidget(history)
+        buttons.addStretch(1)
+        close = QPushButton('Fechar')
+        close.setProperty('variant', 'primary')
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        self.resize(620, 520)
 
 
 class UpdateDialog(QDialog):

@@ -20,8 +20,8 @@ import fitz
 HAS_QT = importlib.util.find_spec('PySide6') is not None
 
 if HAS_QT:
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent, QWheelEvent
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QComboBox
     from rdf.pdftools import jobs, ops
@@ -339,6 +339,19 @@ class ToolPageTests(QtTestCase):
         self.app.processEvents()
         self.assertTrue(page._bar_stacked)  # e descem de novo quando a janela volta a ficar média
 
+    def test_dropped_files_are_added_right_after_the_drag_ends(self):
+        """No Windows, o Explorer fica travado até o dropEvent voltar: a tela aceita na hora e confere os arquivos
+        logo depois."""
+        page = self.window.open_tool('compress')
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(make_pdf(self.tmp / 'solto.pdf')))])
+        event = QDropEvent(QPointF(20, 20), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        page.dropEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(page.files, [])
+        self.app.processEvents()
+        self.assertEqual([Path(path).name for path in page.files], ['solto.pdf'])
+
     def test_same_named_files_from_different_folders_get_different_destinations(self):
         page = self.window.open_tool('compress')
         page.add_paths([str(make_pdf(self.tmp / folder / 'doc.pdf')) for folder in ('x', 'y', 'z')])
@@ -347,6 +360,24 @@ class ToolPageTests(QtTestCase):
         with mock.patch('rdf.qt.tool_page.QFileDialog.getExistingDirectory', return_value=str(out)):
             planned = page.ask_destination()
         self.assertEqual(len({str(dest).lower() for _origin, dest in planned}), 3)
+
+    def test_images_to_pdf_runs_with_the_photos_themselves(self):
+        """Regressão (4.1.0): a foto era convertida em PDF antes, e "Imagem para PDF" recebia esse PDF:
+        "não é uma imagem válida: cannot identify image file ...pdf"."""
+        from PIL import Image
+
+        photo = self.tmp / 'foto.jpg'
+        Image.new('RGB', (612, 871), (40, 160, 200)).save(photo)
+        page = self.window.open_tool('images-to-pdf')
+        page.add_paths([str(photo)])
+        target = self.tmp / 'foto.pdf'
+        with mock.patch('rdf.qt.tool_page.QFileDialog.getSaveFileName', return_value=(str(target), '')):
+            page.run()
+        self.wait_until(lambda: not page.running)
+        self.assertNotIn('não é uma imagem válida', page.message.text())
+        self.assertEqual(page.message.property('tone'), 'ok', page.message.text())
+        with fitz.open(target) as document:
+            self.assertEqual(document.page_count, 1)
 
     def test_merging_two_pdfs_runs_in_the_background_and_reports_the_result(self):
         page = self.window.open_tool('merge')

@@ -26,6 +26,7 @@ DEFAULTS = {
     'open_folder_after': False,  # abrir a pasta do resultado ao terminar uma ferramenta
     'check_updates': True,  # procurar versão nova no GitHub ao abrir (e uma vez por dia com o app aberto)
     'window_geometry': '',  # tamanho e posição da janela (base64 do Qt)
+    'last_version': '',  # a versão que abriu por último: depois de atualizar, a tela inicial mostra as novidades
     'last_folder': '',  # a última pasta usada nas janelas de escolher arquivos (só na memória: ver TRANSIENT)
 }
 # Só na memória, nunca no arquivo: o nome de uma pasta pode ter o nome ou a matrícula de alguém.
@@ -63,6 +64,7 @@ class Settings:
 
     def __init__(self, path=None, data=None):
         self.path = Path(path) if path else None
+        self.existed = False  # True se as preferências vieram de um arquivo que já existia (o RDF já tinha aberto)
         self._data = {key: (list(value) if isinstance(value, list) else value) for key, value in DEFAULTS.items()}
         for key, value in (data or {}).items():
             if key in DEFAULTS and not (path and key in TRANSIENT):  # do arquivo, nunca o que é só da sessão
@@ -75,13 +77,16 @@ class Settings:
         """Lê as preferências do arquivo. Ausente, danificado ou de outro formato: começa do padrão."""
         path = Path(path)
         data = {}
+        existed = path.is_file()
         try:
-            if path.is_file():
+            if existed:
                 loaded = json.loads(path.read_text(encoding='utf-8'))
                 data = loaded if isinstance(loaded, dict) else {}
         except (OSError, ValueError):
             LOGGER.warning('Preferências danificadas em %s; usando o padrão', path)
-        return cls(path, data)
+        prefs = cls(path, data)
+        prefs.existed = existed
+        return prefs
 
     # ---- leitura e escrita ---------------------------------------------------------------
     def get(self, key):

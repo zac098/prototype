@@ -1,11 +1,17 @@
 RDF - FERRAMENTAS DE PDF E RENOMEADOR DE FOLHAS - PACOTE PARA AVALIAÇÃO INSTITUCIONAL
-Versão 4.1.0
+Versão 4.2.0
 
 FINALIDADE
 Caixa de ferramentas de PDF que funciona offline (unir, dividir, comprimir, converter, girar, proteger, tarjar dados pessoais e outras), incluindo o renomeador de folhas de ponto, atestados e declarações.
 Ferramenta interna de automacao documental com OCR, classificacao, revisao humana, visualizacao e exportacao de documentos.
 
-ALTERACOES DESTA EDICAO (4.1.0)
+ALTERACOES DESTA EDICAO (4.2.0)
+- Arraste arquivos direto para a tela inicial: o RDF sugere as ferramentas certas para eles (Unir, Imprimir, Renomear folhas, Imagem para PDF...) e abre a escolhida ja com os arquivos (ou Ctrl+O na tela inicial).
+- Depois de uma atualizacao, a tela inicial avisa "RDF atualizado para a versao X" e mostra as novidades (tambem em Ajuda > Novidades desta versao).
+- Correcao: Imagem para PDF falhava com "nao e uma imagem valida" (a foto chegava a ferramenta ja convertida em PDF).
+- Correcao: no Windows, soltar arquivos no RDF deixava o Explorer travado enquanto o RDF conferia os arquivos.
+
+ALTERACOES DA EDICAO 4.1.0
 - Abre bem mais rapido: o RDF instalado e uma pasta (nada e descompactado a cada abertura) e a tela inicial nao carrega mais o OCR.
 - Download menor, sem bibliotecas que o RDF nao usa.
 - Atualizacao dentro do app: aviso na tela inicial, download conferido (SHA-256) e instalacao em um clique.

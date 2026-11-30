@@ -23,6 +23,7 @@ LOGGER = logging.getLogger('rdf')
 REPOSITORY = 'zac098/prototype'
 LATEST_API = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
 RELEASES_PAGE = f'https://github.com/{REPOSITORY}/releases/latest'
+ALL_RELEASES_PAGE = f'https://github.com/{REPOSITORY}/releases'
 USER_AGENT = f'RDF/{APP_VERSION}'
 TIMEOUT_SECONDS = 20
 CHUNK_BYTES = 256 * 1024

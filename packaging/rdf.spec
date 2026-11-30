@@ -46,7 +46,9 @@ EXCLUDES = [
 # As telas das ferramentas e os módulos pré-carregados são importados pelo nome (abertura rápida): o PyInstaller não
 # os enxerga sozinho, então todo o pacote rdf entra.
 hiddenimports = collect_submodules('rdf')
-datas = [(ICON, 'assets')]
+# O histórico de alterações vai junto: depois de atualizar, o app mostra as novidades da versão (rdf/core/whatsnew.py).
+CHANGELOG = str(ROOT / 'docs' / 'CHANGELOG.md')
+datas = [(ICON, 'assets'), (CHANGELOG, 'docs')]
 binaries = []
 for package in ('cv2', 'fitz', 'pymupdf'):
     package_datas, package_binaries, package_hidden = collect_all(package)
