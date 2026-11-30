@@ -1,5 +1,13 @@
 # Histórico de alterações
 
+## 4.3.0 - Escolha o corte com o mouse
+
+### Novidades
+- **Cortar margens com o mouse.** A primeira página aparece grande, com um retângulo por cima: arraste os cantos ou as bordas para escolher o que fica, ou arraste o meio para mover. O que vai ser cortado fica escurecido, e os campos em milímetros se preenchem sozinhos. Digitar nos campos também move o retângulo. O corte vale para todas as páginas.
+
+### Correções
+- Em Remover, Extrair e Organizar páginas, estreitar e depois alargar a janela trazia de volta a prévia pequena ao lado das miniaturas.
+
 ## 4.2.0 - Arraste os arquivos para a tela inicial e veja as novidades ao atualizar
 
 ### Novidades

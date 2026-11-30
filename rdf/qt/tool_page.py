@@ -39,6 +39,7 @@ from rdf.core.fitz_lock import FITZ_LOCK
 from rdf.pdftools import jobs, ops, sources
 from rdf.qt import icons
 from rdf.qt.busy import Responsive
+from rdf.qt.crop_picker import CropPicker, first_page_size_mm
 from rdf.qt.page_picker import PagePicker
 from rdf.qt.thumbnails import ThumbnailLoader
 from rdf.qt.widgets import BackButton, DropIcon, SmoothScrollArea, SpinBox, ToolTile
@@ -182,6 +183,9 @@ class ToolPage(QWidget):
         self._picker_source = None
         self._syncing_pages = False
         self.picker = None
+        self.crop = None  # Cortar margens: a página grande com o retângulo do corte
+        self._crop_source = None
+        self._syncing_crop = False
         self.preview_path = None
         self.preview_loader = ThumbnailLoader(self)
         self.preview_loader.ready.connect(self._on_preview_image)
@@ -370,6 +374,15 @@ class ToolPage(QWidget):
             )
             column.addWidget(self.picker, 1)
             body.addLayout(column, 1)
+        elif tool.crop_picker:
+            # A página grande, para escolher o corte com o mouse, ocupa o lugar da prévia pequena.
+            column = QVBoxLayout()
+            column.setSpacing(10)
+            self.tree.setMaximumHeight(84)
+            column.addWidget(self.tree)
+            self.crop = CropPicker()
+            column.addWidget(self.crop, 1)
+            body.addLayout(column, 1)
         else:
             body.addWidget(self.tree, 1)
 
@@ -390,8 +403,8 @@ class ToolPage(QWidget):
         side.addWidget(self.preview_caption)
         side.addStretch(1)
         body.addWidget(self.preview_side, 0, Qt.AlignTop)
-        if self.picker is not None:
-            self.preview_side.hide()  # as miniaturas já mostram as páginas
+        if self.picker is not None or self.crop is not None:
+            self.preview_side.hide()  # as miniaturas (ou a página do corte) já mostram as páginas
         layout.addLayout(body, 1)
         return page
 
@@ -565,6 +578,7 @@ class ToolPage(QWidget):
     # ---- miniaturas das páginas ----------------------------------------------------------
     def _connect_picker(self):
         """Liga as miniaturas ao campo de páginas: um muda o outro, sem um ficar devolvendo para o outro."""
+        self._connect_crop()
         if self.picker is None:
             return
         field = self.widgets.get(self.tool.page_picker[1])
@@ -585,7 +599,57 @@ class ToolPage(QWidget):
         if not self._syncing_pages:
             self.picker.set_from_text(text)
 
+    # ---- corte com o mouse (Cortar margens) ---------------------------------------------
+    CROP_KEYS = ('top', 'bottom', 'left', 'right')
+
+    def _connect_crop(self):
+        if self.crop is None:
+            return
+        self.crop.changed.connect(self._on_crop_dragged)
+        for key in self.CROP_KEYS:
+            self.widgets[key].valueChanged.connect(self._on_crop_field_changed)
+        self._on_crop_field_changed()
+
+    def _on_crop_dragged(self, *values):
+        self._syncing_crop = True
+        try:
+            for key, value in zip(self.CROP_KEYS, values):
+                self.widgets[key].setValue(value)
+        finally:
+            self._syncing_crop = False
+
+    def _on_crop_field_changed(self, *_args):
+        if not self._syncing_crop:
+            self.crop.set_margins(*(self.widgets[key].value() for key in self.CROP_KEYS))
+
+    def refresh_crop(self, path=None):
+        """Mostra no corte a página do arquivo escolhido na lista (ou o primeiro)."""
+        if self.crop is None:
+            return
+        if not self.files:
+            self._crop_source = None
+            self.crop.clear()
+            return
+        path = path if path in self.files else self.files[0]
+        pdf = self.cache.pdf_for(path)
+        details = self.info.get(path, {})
+        if (path, pdf) == self._crop_source:
+            return
+        self._crop_source = (path, pdf)
+        if details.get('locked'):
+            self.crop.clear('PDF protegido por senha: use "Desbloquear PDF" antes.')
+        elif pdf is None or not details.get('pages'):
+            self.crop.clear('A página aparece depois de processar (documento do Office).')
+        else:
+            try:
+                size = first_page_size_mm(pdf)
+            except Exception as exc:  # arquivo sumiu ou danificado: a ferramenta avisa ao rodar
+                self.crop.clear(f'Prévia indisponível: {exc}')
+                return
+            self.crop.load(pdf, *size)
+
     def refresh_picker(self):
+        self.refresh_crop()
         if self.picker is None:
             return
         if not self.files:
@@ -760,7 +824,9 @@ class ToolPage(QWidget):
 
     def on_select(self):
         selected = self.selected_paths()
-        if selected and self.picker is None:
+        if selected and self.crop is not None:
+            self.refresh_crop(selected[0])
+        elif selected and self.picker is None:
             self.show_preview(selected[0])
 
     def clear_preview(self):
@@ -1051,6 +1117,8 @@ class ToolPage(QWidget):
         self.preview_loader.cancel()
         if self.picker is not None:
             self.picker.loader.cancel()
+        if self.crop is not None:
+            self.crop.loader.cancel()
         self.cache.clear()
 
     @staticmethod
@@ -1065,7 +1133,8 @@ class ToolPage(QWidget):
         if narrow != self.narrow:
             self.narrow = narrow
             self.back_button.set_compact(narrow)
-            self.preview_side.setVisible(not narrow)
+            # As miniaturas e a página do corte já mostram as páginas: a prévia pequena nunca volta nelas.
+            self.preview_side.setVisible(not narrow and self.picker is None and self.crop is None)
             self.arrange_bar(narrow)
             self.options_card.setFixedWidth(OPTIONS_NARROW if narrow else OPTIONS_WIDTH)
 

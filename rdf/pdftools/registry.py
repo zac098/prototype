@@ -84,6 +84,8 @@ class Tool:
     output_ext: str = 'pdf'  # extensão do que a ferramenta grava (pdf, ou txt em "PDF para texto")
     # Escolha de páginas por miniaturas, ligada a uma opção de texto: ("select" ou "order", chave da opção)
     page_picker: tuple = ()
+    # Margens escolhidas com o mouse sobre a página (Cortar margens): opções top, bottom, left e right, em mm
+    crop_picker: bool = False
 
     @property
     def icon(self):
@@ -455,6 +457,7 @@ TOOLS = (
         suffix='_cortado',
         action='Cortar PDF',
         keywords='recortar margens crop',
+        crop_picker=True,
         options=(
             Option('top', 'Em cima (mm)', 'int', 10),
             Option('bottom', 'Embaixo (mm)', 'int', 10),
