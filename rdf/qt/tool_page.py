@@ -12,7 +12,7 @@ import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -871,8 +871,15 @@ class ToolPage(QWidget):
     def dropEvent(self, event):
         self._set_dragging(False)
         if not self.running:
-            self.add_paths([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
+            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
             event.acceptProposedAction()
+            # Adiciona depois que o arrastar termina: no Windows, o Explorer fica travado até o dropEvent voltar, e
+            # conferir muitos arquivos (ou converter documentos) leva alguns segundos.
+            QTimer.singleShot(0, self, lambda: self.add_dropped(paths))
+
+    def add_dropped(self, paths):
+        if not self.running:
+            self.add_paths(paths)
 
     def _set_dragging(self, value):
         self.dropzone.setProperty('dragging', value)

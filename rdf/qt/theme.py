@@ -159,6 +159,10 @@ QLabel#updateDot { background: @brand; border-radius: 4px; }
 QTextBrowser#releaseNotes { background: @raised; border: 1px solid @line; border-radius: 8px; padding: 6px 8px; }
 QFrame#dropzone { background: transparent; border: 2px dashed @brand_line; border-radius: 12px; }
 QFrame#dropzone[dragging="true"] { background: @brand_soft; border: 2px dashed @brand; }
+QLabel#dropHint {
+    background: @brand_soft; border: 2px dashed @brand; border-radius: 14px; color: @brand;
+    font-size: 14pt; font-weight: 600; padding: 24px;
+}
 QWidget#homeContent, QWidget#optionsContent { background: transparent; }
 
 QPushButton {

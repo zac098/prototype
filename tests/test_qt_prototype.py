@@ -20,8 +20,8 @@ import fitz
 HAS_QT = importlib.util.find_spec('PySide6') is not None
 
 if HAS_QT:
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent, QWheelEvent
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QComboBox
     from rdf.pdftools import jobs, ops
@@ -338,6 +338,19 @@ class ToolPageTests(QtTestCase):
         self.window.resize(1100, 700)
         self.app.processEvents()
         self.assertTrue(page._bar_stacked)  # e descem de novo quando a janela volta a ficar média
+
+    def test_dropped_files_are_added_right_after_the_drag_ends(self):
+        """No Windows, o Explorer fica travado até o dropEvent voltar: a tela aceita na hora e confere os arquivos
+        logo depois."""
+        page = self.window.open_tool('compress')
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(make_pdf(self.tmp / 'solto.pdf')))])
+        event = QDropEvent(QPointF(20, 20), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        page.dropEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(page.files, [])
+        self.app.processEvents()
+        self.assertEqual([Path(path).name for path in page.files], ['solto.pdf'])
 
     def test_same_named_files_from_different_folders_get_different_destinations(self):
         page = self.window.open_tool('compress')

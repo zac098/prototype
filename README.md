@@ -29,6 +29,10 @@ Organizar) preenche o campo de páginas, e digitar no campo marca as miniaturas.
 - **Configurações** (Ctrl+,), **Sobre** e **atalhos do teclado** (F1). A janela volta com o tamanho e a posição da
   última vez.
 - No renomeador: status em cores, busca no lote (Ctrl+L) e **Próximo a revisar** (F3).
+- **Arrastar arquivos para a tela inicial** (ou Ctrl+O nela): o RDF sugere as ferramentas que servem para eles
+  (`rdf/pdftools/suggest.py`) e abre a escolhida já com os arquivos.
+- Depois de atualizar, a tela inicial avisa **"RDF atualizado para a versão X"** com as novidades da versão, tiradas do
+  `docs/CHANGELOG.md` que vai junto no executável (`rdf/core/whatsnew.py`).
 
 ### Outros tipos de arquivo
 
@@ -53,7 +57,9 @@ releases do GitHub e pode ser desligada nas Configurações. Na versão portáti
 
 ### Publicar uma versão nova
 
-1. Troque `APP_VERSION` em `rdf/__init__.py` (e acrescente a versão no `docs/CHANGELOG.md`).
+1. Troque `APP_VERSION` em `rdf/__init__.py` e acrescente a seção `## X.Y.Z - Título` no `docs/CHANGELOG.md`: ela
+   vira as notas da release, a janela "Atualizar…" do app e o aviso de novidades depois de atualizar (o autoteste do
+   build e `tests/test_whatsnew.py` reprovam uma versão sem essa seção).
 2. Leve a mudança para a `main` (merge do PR). O workflow **Instalador** (`.github/workflows/release.yml`) vê que
    essa versão ainda não tem release, monta os `.exe` num Windows do GitHub e cria a tag `vX.Y.Z` e a release, com as
    notas da versão tiradas do `docs/CHANGELOG.md`. Enviar a tag à mão (`git push origin v4.0.1`) também funciona.
@@ -131,6 +137,7 @@ rdf/
 │   ├── batch.py         o lote: arquivos, linhas, status, nomes, sessão, busca e "próximo a revisar"
 │   ├── settings.py      preferências do usuário (tema, favoritas, recentes, janela), gravadas com segurança
 │   ├── updates.py       atualização pelo GitHub: última versão, download e conferência do SHA-256
+│   ├── whatsnew.py      novidades da versão (do CHANGELOG embutido) e quando avisar depois de atualizar
 │   ├── lazy.py          módulos carregados só no primeiro uso (abertura rápida)
 │   ├── inputs.py        entrada de arquivos: limites, conversão de imagens, separação de páginas
 │   ├── analysis_runner.py  leitura em paralelo, com cancelamento
@@ -139,6 +146,7 @@ rdf/
 ├── pdftools/            ferramentas de PDF, sem interface
 │   ├── ops.py           as operações (unir, dividir, comprimir, girar, proteger, ...)
 │   ├── formats.py       formatos aceitos (leve: usado pela tela inicial e pelo menu do botão direito)
+│   ├── suggest.py       ferramentas sugeridas para os arquivos soltos na tela inicial
 │   ├── choices.py       listas das opções das ferramentas (tamanhos de papel, níveis de compressão...)
 │   ├── pages.py         leitura (e escrita) de intervalos como "1-3, 5, 8-"
 │   ├── jobs.py          destinos sem colisão, valores das opções, execução e resumo

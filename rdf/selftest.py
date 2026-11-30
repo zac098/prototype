@@ -111,6 +111,17 @@ def _check_pdf_tools(folder):
     return 'unir, converter imagem, comprimir e preparar imagem para OCR'
 
 
+def _check_whats_new():
+    """As novidades que o app mostra depois de atualizar vêm do docs/CHANGELOG.md embutido no executável."""
+    from rdf import APP_VERSION
+    from rdf.core import whatsnew
+
+    notes = whatsnew.notes(APP_VERSION)
+    if not notes:
+        raise RuntimeError(f'As novidades da versão {APP_VERSION} não estão no executável (docs/CHANGELOG.md)')
+    return f'{len(notes.splitlines())} linhas de novidades da versão {APP_VERSION}'
+
+
 def _check_interface():
     from PySide6 import __version__ as pyside_version
     from PySide6.QtCore import QCoreApplication, qVersion
@@ -143,6 +154,7 @@ CHECKS = (
     ('conexão segura', _check_secure_connection),
     ('tesseract', _check_tesseract),
     ('ferramentas de PDF', None),  # recebe a pasta temporária
+    ('novidades', _check_whats_new),
     ('interface', _check_interface),
 )
 

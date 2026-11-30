@@ -1,5 +1,17 @@
 # Histórico de alterações
 
+## 4.2.0 - Arraste os arquivos para a tela inicial e veja as novidades ao atualizar
+
+### Novidades
+- **Arraste arquivos direto para a tela inicial.** Ao soltar, o RDF pergunta o que fazer com eles e já abre a ferramenta escolhida com os arquivos. Vários PDFs sugerem Unir PDF, Imprimir e Renomear folhas de ponto; fotos sugerem Imagem para PDF; um PDF sozinho sugere Imprimir, Comprimir, Dividir, Remover páginas e Girar. As outras ferramentas que aceitam os arquivos ficam em "Outras ferramentas". Pastas também valem (entram os arquivos de dentro, sem as subpastas). Sem arrastar, o **Ctrl+O** na tela inicial escolhe os arquivos e mostra o mesmo menu.
+- **"RDF atualizado para a versão X"**: na primeira vez que o RDF abre depois de uma atualização, a tela inicial avisa e mostra as novidades da versão. Elas também ficam em Ajuda > Novidades desta versão.
+
+### Correções
+- No Windows, soltar arquivos no RDF deixava o Explorer travado enquanto o RDF conferia os arquivos ou esperava uma resposta (por exemplo, a pergunta sobre PDF com várias páginas no renomeador). Agora o RDF aceita os arquivos na hora e continua logo depois.
+
+### Por dentro
+- O histórico de alterações vai junto no executável, e o autoteste do build confere que as novidades da versão estão lá antes de publicar.
+
 ## 4.1.0 - Abre mais rápido, atualiza sozinho e visual mais limpo
 
 ### Mais rápido e mais leve

@@ -174,6 +174,12 @@ class SpecTests(unittest.TestCase):
         self.assertIn('a.datas = bundle_rules.filter_toc(a.datas)', SPEC)
         self.assertIn("(ICON, 'assets')", SPEC)
 
+    def test_the_changelog_goes_along_for_the_notes_after_an_update(self):
+        """Depois de atualizar, o app mostra as novidades da versão, lidas do docs/CHANGELOG.md embutido."""
+        self.assertIn("(CHANGELOG, 'docs')", SPEC)
+        self.assertIn("ROOT / 'docs' / 'CHANGELOG.md'", SPEC)
+        self.assertTrue(bundle_rules.should_keep(r'docs\CHANGELOG.md'))
+
     def test_the_exe_carries_the_app_version_for_windows(self):
         self.assertIn("StringStruct('ProductVersion', APP_VERSION)", SPEC)
         self.assertIn('upx=False', SPEC)  # UPX costuma disparar falso positivo de antivírus

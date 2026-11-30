@@ -46,6 +46,7 @@ SHORTCUTS = (
             ('Enter', 'Abrir a primeira ferramenta da busca'),
             ('Setas', 'Andar entre as ferramentas'),
             ('Ctrl+D', 'Marcar ou desmarcar como favorita'),
+            ('Ctrl+O', 'Abrir arquivos e escolher a ferramenta (ou arraste os arquivos para cá)'),
         ),
     ),
     (

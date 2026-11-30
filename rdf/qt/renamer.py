@@ -783,8 +783,15 @@ class RenamerPage(QWidget):
         if self.analysis_running:
             return
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        found = inputs.candidates_from(paths)
         event.acceptProposedAction()
+        # Continua depois que o arrastar termina: no Windows, o Explorer fica travado até o dropEvent voltar, e
+        # aqui podem aparecer perguntas (PDF com várias páginas, lote grande) que esperam o usuário.
+        QTimer.singleShot(0, self, lambda: self.add_dropped(paths))
+
+    def add_dropped(self, paths):
+        if self.analysis_running:
+            return
+        found = inputs.candidates_from(paths)
         if found:
             self.add_candidates(found)
         else:

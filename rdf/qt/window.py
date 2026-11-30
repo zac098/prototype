@@ -2,25 +2,29 @@
 
 import importlib
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QCursor, QGuiApplication, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QHBoxLayout,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QStackedWidget,
     QWidget,
 )
 
 from rdf import APP_VERSION
-from rdf.core import autostart, settings
+from rdf.core import autostart, settings, whatsnew
 from rdf.core.config import resource_path
+from rdf.pdftools import formats, suggest
 from rdf.pdftools.registry import TOOLS_BY_ID
-from rdf.qt import app_dialogs, theme
+from rdf.qt import app_dialogs, icons, theme
 from rdf.qt.home import HomePage
-from rdf.qt.updater import UpdateController, UpdateDialog, launch_installer
+from rdf.qt.updater import UpdateController, UpdateDialog, WhatsNewDialog, launch_installer
 
 APP_TITLE = f'RDF - Ferramentas de PDF v{APP_VERSION}'
 PREFERRED_SIZE = (1500, 940)
@@ -35,6 +39,15 @@ RENAMER_PAGE = ('rdf.qt.renamer', 'RenamerPage')
 DEFAULT_PAGE = ('rdf.qt.tool_page', 'ToolPage')
 INCOMING_DELAY_MS = 600  # o Explorer abre o RDF uma vez por arquivo: espera os outros chegarem antes de abrir a tela
 CANCEL_WAIT_SECONDS = 20  # quanto esperar a tarefa parar quando o usuário cancela para sair
+
+
+def run_modal(widget, *args):
+    """Mostra um diálogo ou menu (exec) e o apaga depois: com a janela como pai, cada um que abre ficaria guardado nela
+    até o app fechar."""
+    try:
+        return widget.exec(*args)
+    finally:
+        widget.deleteLater()
 
 
 def page_class(tool):
@@ -77,6 +90,9 @@ class MainWindow(QMainWindow):
         self.home.shortcutsRequested.connect(self.show_shortcuts)
         self.home.updatesRequested.connect(self.check_for_updates)
         self.home.updateRequested.connect(self.show_update_dialog)
+        self.home.whatsNewRequested.connect(self.show_whats_new)
+        self.home.filesDropped.connect(self.open_dropped)
+        self.home.openFilesRequested.connect(self.open_files_dialog)
         self.stack.addWidget(self.home)
         # Atualizações: a procura automática só começa com updater.start() (o __main__ chama; os testes, não).
         self.updater = UpdateController(self)
@@ -99,6 +115,10 @@ class MainWindow(QMainWindow):
         settings.current().forget_tools(TOOLS_BY_ID)  # favoritas de ferramentas que não existem mais
         if not self.restore_geometry():
             self.fit_to_screen()
+        # Primeira abertura depois de atualizar: a tela inicial avisa e oferece as novidades (uma vez por versão).
+        self.announced_version = whatsnew.version_to_announce(settings.current(), APP_VERSION)
+        if self.announced_version:
+            self.home.show_whats_new(self.announced_version)
 
     # ---- tamanho da janela ---------------------------------------------------------------
     def restore_geometry(self):
@@ -136,12 +156,11 @@ class MainWindow(QMainWindow):
         return dialog
 
     def show_settings(self):
-        dialog = self.make_settings_dialog()
-        dialog.exec()
+        run_modal(self.make_settings_dialog())
         self.home.sync()  # "Limpar favoritas e recentes" muda a tela inicial
 
     def show_about(self):
-        app_dialogs.about_dialog(self, app_dialogs.tesseract_path(), self.check_for_updates).exec()
+        run_modal(app_dialogs.about_dialog(self, app_dialogs.tesseract_path(), self.check_for_updates))
 
     # ---- atualizações ----------------------------------------------------------------------
     def check_for_updates(self):
@@ -198,8 +217,21 @@ class MainWindow(QMainWindow):
             return False
         return True
 
+    def make_whats_new_dialog(self):
+        changelog = whatsnew.read_changelog()
+        return WhatsNewDialog(
+            APP_VERSION,
+            whatsnew.section(changelog, APP_VERSION),
+            whatsnew.title(changelog, APP_VERSION),
+            self,
+        )
+
+    def show_whats_new(self):
+        self.home.whats_new_banner.hide()  # já viu: o aviso sai da tela inicial
+        run_modal(self.make_whats_new_dialog())
+
     def show_shortcuts(self):
-        app_dialogs.shortcuts_dialog(self).exec()
+        run_modal(app_dialogs.shortcuts_dialog(self))
 
     @property
     def back_button(self):
@@ -295,6 +327,93 @@ class MainWindow(QMainWindow):
             )
             return False
         page.add_paths(files)
+        return True
+
+    # ---- arquivos soltos na tela inicial ------------------------------------------------------
+    def open_dropped(self, paths):
+        """Arquivos soltos na tela inicial: pergunta com qual ferramenta abrir e abre já com eles. Devolve a escolha
+        (id da ferramenta ou suggest.PRINT), ou None."""
+        found = suggest.suggest(paths)
+        if not found.files:
+            self.show_notice(
+                'Arrastar e soltar',
+                'Nenhum arquivo compatível. O RDF trabalha com PDF, imagens, textos, HTML e documentos do Word, Excel '
+                'e PowerPoint.',
+            )
+            return None
+        choice = self.choose_tool_for(found)
+        if choice:
+            self.open_with(choice, paths, found.files)
+        return choice
+
+    def drop_menu(self, found):
+        """O menu de escolha: as sugestões, Imprimir e, num submenu, as outras ferramentas que aceitam os arquivos."""
+        menu = QMenu(self)
+        menu.setObjectName('dropMenu')
+        heading = menu.addAction(f'{suggest.describe(found.files)}: o que fazer?')
+        heading.setEnabled(False)
+        menu.addSeparator()
+        color = theme.COLORS['ink']
+
+        def add(target, choice):
+            if choice == suggest.PRINT:
+                action = target.addAction(icons.icon('printer', color, 18), 'Imprimir')
+            else:
+                tool = TOOLS_BY_ID[choice]
+                action = target.addAction(icons.icon(tool.id, color, 18), tool.title)
+            action.setData(choice)
+            return action
+
+        for choice in found.suggested:
+            add(menu, choice)
+        if found.others:
+            menu.addSeparator()
+            others = menu.addMenu('Outras ferramentas')
+            for choice in found.others:
+                add(others, choice)
+        return menu
+
+    def choose_tool_for(self, found):
+        """Mostra o menu onde o mouse está (soltou ali) ou no meio da janela (veio do teclado, Ctrl+O)."""
+        position = QCursor.pos()
+        if not self.frameGeometry().contains(position):
+            position = self.mapToGlobal(self.rect().center())
+        menu = self.drop_menu(found)
+        action = run_modal(menu, position)
+        return action.data() if action is not None else None
+
+    def open_files_dialog(self):
+        """Ctrl+O na tela inicial: escolhe os arquivos e depois, no mesmo menu do arrastar, a ferramenta."""
+        prefs = settings.current()
+        folder = prefs.get('last_folder')
+        start = folder if folder and Path(folder).is_dir() else ''
+        paths, _filter = QFileDialog.getOpenFileNames(self, 'Escolha os arquivos', start, formats.file_dialog_filters())
+        if not paths:
+            return None
+        prefs.set('last_folder', str(Path(paths[0]).parent))
+        return self.open_dropped(paths)
+
+    def open_with(self, choice, paths, files):
+        """Abre a escolha do menu com os arquivos. False se não deu (uma tarefa em andamento na ferramenta)."""
+        if choice == suggest.PRINT:
+            return self.open_print_with(list(files))
+        tool = TOOLS_BY_ID[choice]
+        existing = self.pages.get(choice)
+        if existing is not None and (
+            getattr(existing, 'running', False) or getattr(existing, 'analysis_running', False)
+        ):
+            self.show_notice(
+                'Tarefa em andamento',
+                f'Há uma tarefa em andamento em "{tool.title}". Espere terminar e solte os arquivos de novo.',
+            )
+            return False
+        page = self.open_tool(choice)
+        if tool.special:  # renomeador: confere limites e converte imagens, como ao arrastar para a tela dele
+            from rdf.core import inputs
+
+            page.add_candidates(inputs.candidates_from([Path(path) for path in paths]))
+        else:
+            page.add_paths(list(files))
         return True
 
     def show_notice(self, title, text):
