@@ -89,7 +89,7 @@ class RedactTests(ToolTestCase):
         self.assertIn('Protocolo 2026/0042', text)  # números que não são CPF nem telefone ficam
 
     def test_nothing_chosen_or_nothing_found_is_an_error(self):
-        with self.assertRaisesRegex(ops.PdfToolError, 'Digite o que tarjar'):
+        with self.assertRaisesRegex(ops.PdfToolError, 'Desenhe na página as áreas'):
             ops.redact_pdf(self.source, self.dest, '', cpf=False)
         with self.assertRaisesRegex(ops.PdfToolError, 'Nada encontrado'):
             ops.redact_pdf(self.source, self.dest, 'inexistente', cpf=False)
@@ -107,6 +107,58 @@ class RedactTests(ToolTestCase):
         document.close()
         with self.assertRaisesRegex(ops.PdfToolError, 'OCR'):
             ops.redact_pdf(scanned, self.dest)
+
+    def scanned_pdf(self, pages=1):
+        """Um "escaneado": só imagem, sem texto (cinza claro, para ver o preto da tarja)."""
+        path = self.tmp / 'escaneado.pdf'
+        document = fitz.open()
+        for _ in range(pages):
+            page = document.new_page()
+            buffer = io.BytesIO()
+            Image.new('RGB', (300, 400), (220, 220, 220)).save(buffer, 'PNG')
+            page.insert_image(page.rect, stream=buffer.getvalue())
+        document.save(path)
+        document.close()
+        return path
+
+    def pixel(self, path, page, x, y):
+        with fitz.open(path) as document:
+            pix = document[page].get_pixmap(dpi=40)
+            return pix.pixel(int(x * pix.width), int(y * pix.height))
+
+    def test_areas_drawn_on_screen_black_out_a_scanned_page(self):
+        """As áreas desenhadas com o mouse funcionam sem texto: o que está embaixo vira preto no próprio arquivo."""
+        scanned = self.scanned_pdf()
+        result = ops.redact_pdf(scanned, self.dest, cpf=False, areas=[(0, 0.1, 0.1, 0.5, 0.3)])
+        self.assertIn('1 trecho tarjado', result.message)
+        self.assertEqual(self.pixel(self.dest, 0, 0.3, 0.2)[:3], (0, 0, 0))  # dentro da área: preto
+        self.assertNotEqual(self.pixel(self.dest, 0, 0.8, 0.8)[:3], (0, 0, 0))  # fora: igual
+
+    def test_areas_only_touch_the_page_they_were_drawn_on(self):
+        scanned = self.scanned_pdf(pages=2)
+        ops.redact_pdf(scanned, self.dest, cpf=False, areas=[(1, 0.1, 0.1, 0.5, 0.3)])
+        self.assertNotEqual(self.pixel(self.dest, 0, 0.3, 0.2)[:3], (0, 0, 0))
+        self.assertEqual(self.pixel(self.dest, 1, 0.3, 0.2)[:3], (0, 0, 0))
+
+    def test_areas_follow_a_rotated_page_as_it_looks(self):
+        """Num PDF girado, a área vai onde ela aparece na tela, não no sistema interno da página."""
+        source = make_pdf(self.tmp / 'girado.pdf', ('CANTO',))
+        with fitz.open(source) as document:
+            document[0].set_rotation(90)
+            document.saveIncr()
+        with fitz.open(source) as document:
+            page = document[0]
+            found = page.search_for('CANTO')[0] * page.rotation_matrix  # onde o texto aparece na tela
+            box = (
+                found.x0 / page.rect.width,
+                found.y0 / page.rect.height,
+                found.x1 / page.rect.width,
+                found.y1 / page.rect.height,
+            )
+        ops.redact_pdf(
+            source, self.dest, cpf=False, areas=[(0, box[0] - 0.01, box[1] - 0.01, box[2] + 0.01, box[3] + 0.01)]
+        )
+        self.assertNotIn('CANTO', self.text(self.dest))
 
     def test_image_pixels_under_the_mark_are_blacked_out(self):
         source = make_pdf(self.tmp / 'img.pdf', ('SEGREDO',), image=True)

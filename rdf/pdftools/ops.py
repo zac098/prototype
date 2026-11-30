@@ -892,30 +892,55 @@ def _scrub_extras(document, wanted, patterns):
     return cleaned
 
 
-def redact_pdf(source, dest, terms='', cpf=True, cnpj=False, email=False, phone=False, progress=_noop):
-    """Tarja (apaga de verdade) textos do PDF: termos digitados e, se marcados, CPF, CNPJ, e-mail e telefone.
+def _drawn_areas(page, number, drawn):
+    """As áreas desenhadas na tela para esta página ((página, x0, y0, x1, y1) de 0 a 1), em coordenadas do PDF."""
+    visible = page.rect
+    found = []
+    for area in drawn:
+        index, x0, y0, x1, y1 = area
+        if int(index) != number:
+            continue
+        rect = fitz.Rect(
+            visible.x0 + x0 * visible.width,
+            visible.y0 + y0 * visible.height,
+            visible.x0 + x1 * visible.width,
+            visible.y0 + y1 * visible.height,
+        )
+        found.append(rect * page.derotation_matrix)  # a tela mostra a página girada; a tarja vai no sistema do PDF
+    return found
+
+
+def redact_pdf(source, dest, terms='', cpf=True, cnpj=False, email=False, phone=False, progress=_noop, areas=()):
+    """Tarja (apaga de verdade) o que foi pedido: áreas desenhadas na tela, termos digitados e, se marcados, CPF,
+    CNPJ, e-mail e telefone.
 
     O texto sob a tarja é removido do arquivo (não só coberto) e os pixels de imagens embaixo dela viram preto, então
-    não dá para copiar nem recuperar. Precisa de texto pesquisável: num PDF escaneado, use o OCR antes."""
+    não dá para copiar nem recuperar. As áreas desenhadas funcionam em qualquer PDF; a busca de textos precisa de
+    texto pesquisável (num PDF escaneado, use o OCR antes)."""
     wanted = [part.strip() for part in re.split(r'[,;\n]+', terms or '') if part.strip()]
     patterns = [key for key, on in (('cpf', cpf), ('cnpj', cnpj), ('email', email), ('phone', phone)) if on]
-    if not wanted and not patterns:
-        raise PdfToolError('Digite o que tarjar ou marque pelo menos um tipo de dado (CPF, e-mail...).')
+    drawn = list(areas or ())
+    searching = bool(wanted or patterns)
+    if not searching and not drawn:
+        raise PdfToolError(
+            'Desenhe na página as áreas para tarjar, digite os textos ou marque um tipo de dado (CPF, e-mail...).'
+        )
     count = pages_hit = 0
     without_text, not_located = [], 0
     with edit_pdf(source, dest) as (document, temp):
         total = document.page_count
         for number, page in enumerate(document):
             progress(0.9 * number / total, f'Procurando na página {number + 1} de {total}')
-            text = page.get_text('text', flags=REDACTION_TEXT_FLAGS)
-            if not text.strip():
-                without_text.append(number + 1)
-                continue
-            areas = []
-            for snippet in _redaction_terms(text, wanted, patterns):
-                found = page.search_for(snippet, flags=REDACTION_TEXT_FLAGS)
-                not_located += not found
-                areas.extend(found)
+            areas = _drawn_areas(page, number, drawn)
+            if searching:
+                text = page.get_text('text', flags=REDACTION_TEXT_FLAGS)
+                if not text.strip():
+                    without_text.append(number + 1)
+                else:
+                    for snippet in _redaction_terms(text, wanted, patterns):
+                        found = page.search_for(snippet, flags=REDACTION_TEXT_FLAGS)
+                        not_located += not found
+                        areas.extend(found)
             if not areas:
                 continue
             for area in areas:
@@ -923,14 +948,16 @@ def redact_pdf(source, dest, terms='', cpf=True, cnpj=False, email=False, phone=
             page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
             count += len(areas)
             pages_hit += 1
-        if len(without_text) == total:
+        if searching and not drawn and len(without_text) == total:
             raise PdfToolError(
                 f'"{Path(source).name}" não tem texto pesquisável (parece escaneado). '
                 'Use antes "OCR - PDF pesquisável" e depois tarje o resultado.'
             )
         extras = _scrub_extras(document, wanted, patterns)
         if not count and not extras:
-            raise PdfToolError('Nada encontrado para tarjar: nenhum dos termos ou tipos de dado aparece no PDF.')
+            raise PdfToolError(
+                'Nada encontrado para tarjar: nenhum dos termos ou tipos de dado aparece no PDF.'
+            )  # sem áreas
         # Título, autor e metadados XMP podem repetir os mesmos dados: num PDF tarjado para compartilhar, saem todos.
         document.set_metadata({})
         document.del_xml_metadata()

@@ -84,6 +84,10 @@ class Tool:
     output_ext: str = 'pdf'  # extensão do que a ferramenta grava (pdf, ou txt em "PDF para texto")
     # Escolha de páginas por miniaturas, ligada a uma opção de texto: ("select" ou "order", chave da opção)
     page_picker: tuple = ()
+    # Margens escolhidas com o mouse sobre a página (Cortar margens): opções top, bottom, left e right, em mm
+    crop_picker: bool = False
+    # Áreas desenhadas com o mouse sobre as páginas (Tarjar dados): vão para a operação como values['areas']
+    area_picker: bool = False
 
     @property
     def icon(self):
@@ -164,7 +168,9 @@ def _run_unlock(source, dest, o, progress):
 
 
 def _run_redact(source, dest, o, progress):
-    return ops.redact_pdf(source, dest, o['terms'], o['cpf'], o['cnpj'], o['email'], o['phone'], progress)
+    return ops.redact_pdf(
+        source, dest, o['terms'], o['cpf'], o['cnpj'], o['email'], o['phone'], progress, areas=o.get('areas', ())
+    )
 
 
 def _run_metadata(source, dest, o, progress):
@@ -455,6 +461,7 @@ TOOLS = (
         suffix='_cortado',
         action='Cortar PDF',
         keywords='recortar margens crop',
+        crop_picker=True,
         options=(
             Option('top', 'Em cima (mm)', 'int', 10),
             Option('bottom', 'Embaixo (mm)', 'int', 10),
@@ -561,12 +568,13 @@ TOOLS = (
     _tool(
         'redact',
         'Tarjar dados (LGPD)',
-        'Apague de verdade CPFs, e-mails, telefones e outros textos antes de compartilhar um PDF.',
+        'Apague de verdade as áreas que você marcar na página, CPFs, e-mails e outros textos antes de compartilhar.',
         'Segurança',
         '▬',
         _run_redact,
         suffix='_tarjado',
         action='Tarjar e salvar',
+        area_picker=True,
         keywords='lgpd tarjar ocultar esconder apagar cpf cnpj email telefone dados pessoais anonimizar redact censurar',
         options=(
             Option(

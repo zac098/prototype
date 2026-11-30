@@ -1,5 +1,14 @@
 # Histórico de alterações
 
+## 4.3.0 - Corte e tarja escolhidos com o mouse
+
+### Novidades
+- **Cortar margens com o mouse.** A primeira página aparece grande, com um retângulo por cima: arraste os cantos ou as bordas para escolher o que fica, ou arraste o meio para mover. O que vai ser cortado fica escurecido, e os campos em milímetros se preenchem sozinhos. Digitar nos campos também move o retângulo. O corte vale para todas as páginas.
+- **Tarjar dados com o mouse.** Arraste sobre a página para marcar o que esconder (nome, assinatura, carimbo...); dá para marcar várias áreas, mover, mudar o tamanho pelos cantos e apagar no X (ou Delete), e as setas trocam de página. O que estiver embaixo é apagado de verdade do arquivo, texto e imagem, então funciona também em folhas **escaneadas**, que antes precisavam do OCR. As buscas por CPF, e-mail e textos continuam valendo junto.
+
+### Correções
+- Em Remover, Extrair e Organizar páginas, estreitar e depois alargar a janela trazia de volta a prévia pequena ao lado das miniaturas.
+
 ## 4.2.0 - Arraste os arquivos para a tela inicial e veja as novidades ao atualizar
 
 ### Novidades
