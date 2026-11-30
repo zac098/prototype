@@ -98,10 +98,14 @@ class _Worker(QObject):
         A operação roda sob a trava do PyMuPDF: ele não aceita duas threads ao mesmo tempo, e a prévia, as miniaturas
         e o renomeador também o usam em segundo plano."""
 
+        # "Imagem para PDF" trabalha com as próprias imagens: convertidas antes, viravam PDFs que ela não abre
+        # ("não é uma imagem válida").
+        convert = self.cache is not None and getattr(self.tool, 'inputs', 'pdf') != 'image'
+
         def run(source, dest, values, progress):
             if self.cancel_event.is_set():
                 raise jobs.Cancelled
-            resolved = source if self.cache is None else self.cache.resolve(source, progress)
+            resolved = self.cache.resolve(source, progress) if convert else source
             with FITZ_LOCK:
                 return self.tool.run(resolved, dest, values, progress)
 

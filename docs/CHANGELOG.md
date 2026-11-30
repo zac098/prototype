@@ -7,6 +7,7 @@
 - **"RDF atualizado para a versão X"**: na primeira vez que o RDF abre depois de uma atualização, a tela inicial avisa e mostra as novidades da versão. Elas também ficam em Ajuda > Novidades desta versão.
 
 ### Correções
+- **Imagem para PDF** falhava com "não é uma imagem válida": a foto era convertida em PDF antes de chegar à ferramenta, que então recebia um PDF no lugar da imagem. Agora ela recebe as próprias imagens.
 - No Windows, soltar arquivos no RDF deixava o Explorer travado enquanto o RDF conferia os arquivos ou esperava uma resposta (por exemplo, a pergunta sobre PDF com várias páginas no renomeador). Agora o RDF aceita os arquivos na hora e continua logo depois.
 
 ### Por dentro

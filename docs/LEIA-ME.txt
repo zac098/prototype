@@ -8,6 +8,7 @@ Ferramenta interna de automacao documental com OCR, classificacao, revisao human
 ALTERACOES DESTA EDICAO (4.2.0)
 - Arraste arquivos direto para a tela inicial: o RDF sugere as ferramentas certas para eles (Unir, Imprimir, Renomear folhas, Imagem para PDF...) e abre a escolhida ja com os arquivos (ou Ctrl+O na tela inicial).
 - Depois de uma atualizacao, a tela inicial avisa "RDF atualizado para a versao X" e mostra as novidades (tambem em Ajuda > Novidades desta versao).
+- Correcao: Imagem para PDF falhava com "nao e uma imagem valida" (a foto chegava a ferramenta ja convertida em PDF).
 - Correcao: no Windows, soltar arquivos no RDF deixava o Explorer travado enquanto o RDF conferia os arquivos.
 
 ALTERACOES DA EDICAO 4.1.0
