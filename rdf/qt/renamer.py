@@ -49,6 +49,7 @@ from rdf.core.fitz_lock import FITZ_LOCK
 from rdf.core.io_files import INPUT_EXTENSIONS
 from rdf.qt import dialogs, icons, theme
 from rdf.qt.busy import Responsive
+from rdf.qt.layouts import ResponsiveRow, flow_widget
 from rdf.qt.preview import PageLoader, PreviewView
 from rdf.qt.theme import COLORS
 from rdf.qt.widgets import BackButton, DropIcon
@@ -347,7 +348,7 @@ class RenamerPage(QWidget):
         step3.addLayout(export_row)
 
         # Todos os botões da barra com a mesma altura: as três etapas ficam alinhadas.
-        for widget in (
+        self.toolbar_buttons = (
             self.select_files_btn,
             self.select_folder_btn,
             self.analyze_btn,
@@ -357,7 +358,8 @@ class RenamerPage(QWidget):
             self.approve_declaracao_btn,
             self.export_btn,
             self.format_combo,
-        ):
+        )
+        for widget in self.toolbar_buttons:
             widget.setFixedHeight(40)
         for step in (step1, step2):
             step.addStretch(1)
@@ -379,8 +381,6 @@ class RenamerPage(QWidget):
     def _build_list_card(self):
         card, layout = make_card(16)
         layout.setSpacing(8)
-        head = QHBoxLayout()
-        head.setSpacing(8)
         title = QLabel('Arquivos do lote')
         title.setObjectName('cardTitle')
         self.filter_combo = QComboBox()
@@ -396,20 +396,19 @@ class RenamerPage(QWidget):
         self.search_edit.setToolTip('Filtra por nome do arquivo, novo nome, matrícula ou nome lido (Ctrl+L)')
         self.search_edit.setAccessibleName('Buscar no lote')
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setMinimumWidth(150)
+        self.search_edit.setMinimumWidth(120)  # encolhe até aqui para os botões caberem na mesma linha
         self.search_edit.setMaximumWidth(260)
         self.search_edit.textChanged.connect(self.on_search_changed)
         self.next_btn = small_button(
             'Próximo a revisar', 'Selecionar o próximo arquivo que precisa de conferência (F3)'
         )
         self.next_btn.clicked.connect(self.select_next_attention)
-        head.addWidget(title)
-        head.addStretch(1)
-        head.addWidget(self.search_edit, 1)
-        head.addWidget(self.filter_combo)
-        head.addWidget(self.next_btn)
-        head.addWidget(self.edit_btn)
-        layout.addLayout(head)
+        # Título e controles na mesma linha quando cabem; senão, os controles descem para baixo do título e quebram de
+        # linha (numa janela média, o título "Arquivos do lote" e o "Próximo a revisar" apareciam cortados).
+        title.setMinimumWidth(title.sizeHint().width())
+        self.list_controls = flow_widget([self.search_edit, self.filter_combo, self.next_btn, self.edit_btn], spacing=8)
+        self.list_head = ResponsiveRow(title, self.list_controls)
+        layout.addWidget(self.list_head)
         for sequence, handler in (('Ctrl+L', self.focus_search), ('F3', self.select_next_attention)):
             QShortcut(QKeySequence(sequence), self, activated=handler, context=Qt.WidgetWithChildrenShortcut)
         self.summary_label = QLabel('')
@@ -485,8 +484,10 @@ class RenamerPage(QWidget):
         layout = QVBoxLayout(zone)
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(8)
+        self.empty_layout = layout
         layout.addStretch(1)
-        layout.addWidget(DropIcon(), 0, Qt.AlignHCenter)  # o mesmo convite das outras ferramentas
+        self.empty_icon = DropIcon()
+        layout.addWidget(self.empty_icon, 0, Qt.AlignHCenter)  # o mesmo convite das outras ferramentas
         title = QLabel('Arraste aqui as folhas de ponto, atestados e declarações')
         title.setObjectName('cardTitle')
         title.setWordWrap(True)
@@ -497,6 +498,7 @@ class RenamerPage(QWidget):
         hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignCenter)
         layout.addWidget(hint)
+        self.empty_hint = hint
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addStretch(1)
@@ -516,6 +518,7 @@ class RenamerPage(QWidget):
         steps.setWordWrap(True)
         steps.setAlignment(Qt.AlignCenter)
         layout.addWidget(steps)
+        self.empty_steps = steps
         layout.addStretch(1)
         return zone
 
@@ -696,9 +699,14 @@ class RenamerPage(QWidget):
         selected = bool(self.tree.selectedItems())
         self.verify_btn.setEnabled(selected and not self.analysis_running)
         self.edit_btn.setEnabled(len(self.tree.selectedItems()) == 1 and not self.analysis_running)
+        self.next_btn.setEnabled(bool(self.batch.attention_count()))
+        self.update_next_label()
+
+    def update_next_label(self):
+        """Quantos ainda pedem conferência: "Próximo a revisar (3)" (na janela estreita, só "Próximo (3)")."""
         attention = self.batch.attention_count()
-        self.next_btn.setEnabled(bool(attention))
-        self.next_btn.setText(f'Próximo a revisar ({attention})' if attention else 'Próximo a revisar')
+        label = 'Próximo' if self.density[0] else 'Próximo a revisar'
+        self.next_btn.setText(f'{label} ({attention})' if attention else label)
 
     def sync_controls(self):
         """Põe nos campos da tela o que está no lote (depois de recuperar uma sessão, por exemplo)."""
@@ -1498,9 +1506,18 @@ class RenamerPage(QWidget):
         self.tree.setColumnHidden(3, narrow)
         self.order_hint.setVisible(not narrow)
         self.edit_btn.setText('Editar' if narrow else 'Editar dados')
+        self.update_next_label()  # "Próximo" na janela estreita, "Próximo a revisar" na larga
         self.search_edit.setMaximumWidth(150 if narrow else 260)
         self.tree.setColumnWidth(0, 130 if narrow else 220)
         self.tip_label.setVisible(not short)
+        # Janela baixa: o convite da lista vazia só com o título e os botões (o ícone, a dica e os passos sobrepunham
+        # os botões e os textos), e os botões da barra de cima um pouco mais baixos.
+        for widget in (self.empty_icon, self.empty_hint, self.empty_steps):
+            widget.setVisible(not short)
+        side, top = (12 if narrow else 24), (6 if short else 16)  # na janela mínima, os dois botões cabem lado a lado
+        self.empty_layout.setContentsMargins(side, top, side, top)
+        for widget in self.toolbar_buttons:
+            widget.setFixedHeight(34 if short else 40)
         self.select_files_btn.setText('Adicionar' if narrow else 'Adicionar arquivos')
         self.select_folder_btn.setText('Pasta' if narrow else 'Selecionar pasta')
         self.chapa_check.setText('Matrícula' if narrow else 'Matrícula/Chapa')

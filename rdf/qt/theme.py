@@ -266,6 +266,8 @@ QHeaderView::section {
     background: @header; color: @header_ink; border: none; padding: 8px 6px; font-weight: 600;
 }
 QGraphicsView#pageView { background: @canvas; border: 1px solid @canvas_line; border-radius: 8px; }
+QScrollArea#zoomArea { background: @canvas; border: 1px solid @canvas_line; border-radius: 8px; }
+QScrollArea#zoomArea QAbstractScrollArea::corner, QScrollArea#zoomArea::corner { background: transparent; }
 QTabWidget::pane { border: none; }
 """
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QDesktopServices, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -41,14 +41,17 @@ from rdf.qt import icons
 from rdf.qt.area_picker import AreaPicker, page_sizes
 from rdf.qt.busy import Responsive
 from rdf.qt.crop_picker import CropPicker, first_page_size_mm
+from rdf.qt.layouts import FlowLayout
 from rdf.qt.page_picker import PagePicker
 from rdf.qt.thumbnails import ThumbnailLoader
 from rdf.qt.widgets import BackButton, DropIcon, SmoothScrollArea, SpinBox, ToolTile
 
-PREVIEW_SIZE = (230, 300)
+PREVIEW_SIZE = (230, 300)  # o menor tamanho da prévia; numa janela grande ela cresce com a lista (até 40% do cartão)
+PREVIEW_MAX_HEIGHT = 640
 OPTIONS_WIDTH = 380
 OPTIONS_NARROW = 300
 NARROW_BELOW = 960  # abaixo desta largura a prévia some e as opções ficam mais estreitas
+SHORT_BELOW = 640  # abaixo desta altura a descrição da ferramenta some e a lista baixa mostra uma linha só
 PICKER_HINTS = {
     'remove': 'Clique nas páginas que serão removidas (Ctrl+A marca todas).',
     'extract': 'Clique nas páginas que vão para o novo PDF (Ctrl+A marca todas).',
@@ -172,6 +175,7 @@ class ToolPage(QWidget):
         self.dirty = False  # há arquivos escolhidos que ainda não foram processados
         self.cancel_event = threading.Event()
         self.narrow = False
+        self.short = False
         self.output_file = None
         self.output_folder = None
         self.kind_label = 'imagens' if tool.inputs == 'image' else ('arquivos' if tool.any_format else 'PDFs')
@@ -190,6 +194,7 @@ class ToolPage(QWidget):
         self.areas = None  # Tarjar dados: as áreas desenhadas com o mouse
         self._areas_source = None
         self.preview_path = None
+        self._preview_image = None  # a imagem da prévia na resolução em que veio (para crescer sem desenhar de novo)
         self.preview_loader = ThumbnailLoader(self)
         self.preview_loader.ready.connect(self._on_preview_image)
         self.preview_loader.failed.connect(lambda *_args: self.preview.setText('Sem prévia'))
@@ -197,7 +202,6 @@ class ToolPage(QWidget):
         for sequence, handler in (
             ('Ctrl+O', self.add_dialog),
             ('Ctrl+Return', self.run),
-            ('Delete', self.remove_selected),
         ):
             shortcut = QShortcut(QKeySequence(sequence), self, activated=handler)
             shortcut.setContext(Qt.WidgetWithChildrenShortcut)
@@ -209,8 +213,10 @@ class ToolPage(QWidget):
         self.options_card = self._build_options_card()
         layout.addWidget(self.files_card, 1)
         layout.addWidget(self.options_card, 0)
-        # Onde a barra de botões cabe depende da largura do cartão (não da tela): confere a cada mudança dele.
+        # Onde a barra de botões cabe depende da largura do cartão (não da tela): confere a cada mudança dele. E a
+        # prévia acompanha a altura da lista (veja fit_preview).
         self.files_card.installEventFilter(self)
+        self.tree.installEventFilter(self)
         self._connect_picker()
         self.refresh_files()
 
@@ -246,6 +252,7 @@ class ToolPage(QWidget):
         self.title_label = QLabel(tool.title)
         self.title_label.setObjectName('cardTitle')
         self.title_label.setAccessibleName(f'Ferramenta: {tool.title}')
+        self.title_label.setToolTip(tool.description)  # a descrição continua a um passar de mouse na janela baixa
         self.lead_label = QLabel(tool.description)
         self.lead_label.setObjectName('hint')
         self.lead_label.setWordWrap(True)
@@ -303,9 +310,9 @@ class ToolPage(QWidget):
         self.counter = QLabel('')
         self.counter.setObjectName('cardTitle')
         self.bar_buttons = QWidget()
-        buttons = QHBoxLayout(self.bar_buttons)
-        buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.setSpacing(8)
+        # Os botões quebram de linha quando nem embaixo do contador cabem (Unir PDF numa janela de 780 px: seis
+        # botões numa fileira só ficavam uns por cima dos outros).
+        buttons = FlowLayout(self.bar_buttons, 8, Qt.AlignRight)
         self.add_button = small_button('')
         self.add_button.setToolTip('Atalho: Ctrl+O')
         self.add_button.clicked.connect(self.add_dialog)
@@ -366,11 +373,16 @@ class ToolPage(QWidget):
             header.setSectionResizeMode(column, header.ResizeMode.ResizeToContents)
         self.tree.setAccessibleName('Arquivos escolhidos')
         self.tree.itemSelectionChanged.connect(self.on_select)
+        # Delete tira arquivos só com a lista em foco. Valendo na tela inteira, ele roubava a tecla das miniaturas e
+        # da tarja: na Tarja, apagar a área escolhida tirava o arquivo da lista, e no Organizar a página não saía.
+        remove_key = QShortcut(QKeySequence(Qt.Key_Delete), self.tree, activated=self.remove_selected)
+        remove_key.setContext(Qt.WidgetShortcut)
+        # Miniaturas, corte e tarja ocupam o lugar da prévia: a lista dos arquivos fica baixa, com linhas inteiras.
+        self.compact_tree = bool(tool.page_picker or tool.crop_picker or tool.area_picker)
         if tool.page_picker:
             # Uma página por miniatura ocupa o lugar da prévia: a lista do arquivo fica baixa, as páginas embaixo.
             column = QVBoxLayout()
             column.setSpacing(10)
-            self.tree.setMaximumHeight(84)
             column.addWidget(self.tree)
             self.picker = PagePicker(
                 tool.page_picker[0], PICKER_HINTS.get(tool.id, ''), marks_removal=tool.id == 'remove'
@@ -381,7 +393,6 @@ class ToolPage(QWidget):
             # A página grande, para escolher o corte com o mouse, ocupa o lugar da prévia pequena.
             column = QVBoxLayout()
             column.setSpacing(10)
-            self.tree.setMaximumHeight(84)
             column.addWidget(self.tree)
             self.crop = CropPicker()
             column.addWidget(self.crop, 1)
@@ -389,7 +400,6 @@ class ToolPage(QWidget):
         elif tool.area_picker:
             column = QVBoxLayout()
             column.setSpacing(10)
-            self.tree.setMaximumHeight(84)
             column.addWidget(self.tree)
             self.areas = AreaPicker()
             column.addWidget(self.areas, 1)
@@ -417,7 +427,21 @@ class ToolPage(QWidget):
         if self.picker is not None or self.crop is not None or self.areas is not None:
             self.preview_side.hide()  # as miniaturas (ou a página do corte) já mostram as páginas
         layout.addLayout(body, 1)
+        self.fit_compact_tree()
         return page
+
+    def fit_compact_tree(self):
+        """A lista baixa mostra linhas inteiras: uma (ferramenta de um arquivo só, ou um arquivo na lista) ou duas.
+        Com uma altura fixa em pixels, a segunda linha aparecia cortada ao meio."""
+        if not self.compact_tree:
+            return
+        rows = min(2, max(1, len(self.files))) if self.tool.multiple and not self.short else 1
+        if self.tree.topLevelItemCount():
+            row = self.tree.sizeHintForRow(0)
+        else:
+            row = self.tree.fontMetrics().height() + 16  # o espaçamento das linhas no tema (7 px em cima e embaixo)
+        header = self.tree.header().sizeHint().height()
+        self.tree.setFixedHeight(header + rows * row + 2 * self.tree.frameWidth() + 2)
 
     def arrange_bar(self, narrow):
         """Textos dos botões: curtos na janela estreita. Onde a barra fica (ao lado do contador ou embaixo dele)
@@ -848,6 +872,7 @@ class ToolPage(QWidget):
                 extra = f'  ·  {total_pages} {"página" if total_pages == 1 else "páginas"}'
             self.counter.setText(f'{len(self.files)} {noun}{extra}')
             self.fit_bar()  # um contador maior ("120 arquivos · 3400 páginas") pode empurrar os botões para baixo
+            self.fit_compact_tree()
             self.files_stack.setCurrentIndex(1)
             self.tree.setCurrentItem(self.tree.topLevelItem(0))
         else:
@@ -867,9 +892,40 @@ class ToolPage(QWidget):
         elif selected and self.picker is None:
             self.show_preview(selected[0])
 
+    def fit_preview(self):
+        """A prévia cresce com a lista numa janela grande (antes ficava em 230 x 300 e sobrava espaço embaixo), sem
+        passar de 40% da largura do cartão nem ficar menor que o tamanho de sempre."""
+        if self.preview_side.isHidden():
+            return
+        base_w, base_h = PREVIEW_SIZE
+        available = self.tree.height() - self.preview_caption.sizeHint().height() - 8
+        height = max(base_h, min(PREVIEW_MAX_HEIGHT, available))
+        width = min(round(height * base_w / base_h), max(base_w, int(self.files_card.width() * 0.4)))
+        height = round(width * base_h / base_w)
+        if (width, height) == (self.preview.width(), self.preview.height()):
+            return
+        self.preview.setFixedSize(width, height)
+        self.preview_caption.setMaximumWidth(width)
+        self._paint_preview()
+
+    def _preview_box(self):
+        return self.preview.width(), self.preview.height()
+
+    def _paint_preview(self):
+        """Mostra a imagem guardada no tamanho atual da prévia; se ela ficou pequena para ele, pede outra maior."""
+        image = self._preview_image
+        if image is None or image.isNull():
+            return
+        width, height = self._preview_box()
+        if self.preview_path and image.width() < width and image.height() < height:
+            self.preview_loader.request(self.preview_path, [0], width * 2, height * 2)
+        pixmap = QPixmap.fromImage(image)
+        self.preview.setPixmap(pixmap.scaled(width, height, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
     def clear_preview(self):
         self.preview_loader.cancel()
         self.preview_path = None
+        self._preview_image = None
         self.preview.clear()
         self.preview_caption.setText('')
 
@@ -878,6 +934,7 @@ class ToolPage(QWidget):
         self.preview_loader.cancel()
         self.preview.clear()
         self.preview_path = None
+        self._preview_image = None
         details = self.info.get(path)
         if details is None:
             return
@@ -886,11 +943,16 @@ class ToolPage(QWidget):
             self.preview.setText('PDF protegido\npor senha')
             return
         if self.tool.inputs == 'image':
-            pixmap = QPixmap(path)
-            if pixmap.isNull():
+            image = QImage(path)
+            if image.isNull():
                 self.preview.setText('Sem prévia')
             else:
-                self.preview.setPixmap(pixmap.scaled(*PREVIEW_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                # Uma foto grande fica guardada já reduzida: basta para a maior prévia, em tela com escala.
+                limit = PREVIEW_MAX_HEIGHT * 2
+                if image.width() > limit or image.height() > limit:
+                    image = image.scaled(limit, limit, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                self._preview_image = image
+                self._paint_preview()
             return
         pdf = self.cache.pdf_for(path)
         if pdf is None:
@@ -898,13 +960,14 @@ class ToolPage(QWidget):
             return
         self.preview.setText('Carregando…')
         self.preview_path = str(pdf)
-        self.preview_loader.request(pdf, [0], PREVIEW_SIZE[0] * 2, PREVIEW_SIZE[1] * 2)
+        width, height = self._preview_box()
+        self.preview_loader.request(pdf, [0], width * 2, height * 2)
 
     def _on_preview_image(self, path, _index, image):
         if path != self.preview_path:
             return
-        pixmap = QPixmap.fromImage(image)
-        self.preview.setPixmap(pixmap.scaled(*PREVIEW_SIZE, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self._preview_image = QImage(image)
+        self._paint_preview()
 
     def remove_selected(self):
         if self.running:
@@ -1171,6 +1234,12 @@ class ToolPage(QWidget):
     # ---- densidade -----------------------------------------------------------------------
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        short = self.height() < SHORT_BELOW
+        if short != self.short:
+            # Janela baixa: a página do corte, da tarja e as miniaturas ficam com a altura que sobra.
+            self.short = short
+            self.lead_label.setVisible(not short)
+            self.fit_compact_tree()
         narrow = self.width() < NARROW_BELOW
         if narrow != self.narrow:
             self.narrow = narrow
@@ -1179,10 +1248,13 @@ class ToolPage(QWidget):
             self.preview_side.setVisible(
                 not narrow and self.picker is None and self.crop is None and self.areas is None
             )
+            self.fit_preview()
             self.arrange_bar(narrow)
             self.options_card.setFixedWidth(OPTIONS_NARROW if narrow else OPTIONS_WIDTH)
 
     def eventFilter(self, watched, event):
         if watched is self.files_card and event.type() == QEvent.Resize:
             self.fit_bar()
+        elif watched is self.tree and event.type() == QEvent.Resize:
+            self.fit_preview()
         return super().eventFilter(watched, event)
