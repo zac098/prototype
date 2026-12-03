@@ -13,7 +13,7 @@
 - Na Tarja e nas miniaturas, a dica ao lado dos botões virava uma coluna estreita, cortada embaixo, e o botão "Limpar áreas" aparecia como "impar área". A dica agora sobe para a própria linha quando não cabe ao lado.
 - Numa janela baixa, a parte de baixo da página do corte e da tarja sumia, junto com as alças do corte. Agora a página encolhe e aparece inteira, e a descrição da ferramenta sai do caminho (continua ao passar o mouse sobre o nome).
 - A lista de arquivos acima da página mostrava a segunda linha cortada ao meio. Agora mostra só linhas inteiras.
-- Renomeador: numa janela média, o título "Arquivos do lote" e o botão "Próximo a revisar" apareciam cortados. Na janela mínima, a lista vazia mostrava o ícone, os textos e os botões uns por cima dos outros.
+- Renomeador: numa janela média, o título "Arquivos do lote" e o botão "Próximo a revisar" apareciam cortados. Numa janela baixa (da mínima até uns 700 px de altura), a lista vazia mostrava o ícone, os textos e os botões uns por cima dos outros: agora ela mostra o que cabe, sempre com o título e os botões.
 
 ## 4.3.0 - Corte e tarja escolhidos com o mouse
 

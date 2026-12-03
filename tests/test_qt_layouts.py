@@ -2,7 +2,9 @@
 de nada, da janela mínima (780 x 520) à grande.
 
 Roda sem janela de verdade (plataforma "offscreen") e é ignorado se o PySide6 não estiver instalado. As contas usam
-o tamanho que cada botão pede (sizeHint), então valem com a fonte de qualquer sistema.
+o tamanho que cada botão pede (sizeHint), então valem com a fonte de qualquer sistema. Os testes de "cabe na janela"
+aumentam a janela na proporção da fonte da máquina (veja font_scale); os de limites (janela estreita, janela baixa)
+usam o tamanho exato.
 """
 
 import importlib.util
@@ -33,6 +35,22 @@ if HAS_QT:
     from rdf.qt.window import MainWindow
 
 MINIMUM = (780, 520)
+REFERENCE_LINE = 16  # altura de linha (px) da fonte de 10 pt numa tela comum, onde a janela mínima foi medida
+
+
+def font_scale():
+    """Quanto o texto desta máquina é maior que o de uma tela comum, em relação à janela. No CI do Windows a plataforma
+    "offscreen" desenha a fonte cerca de 1,5 vez maior que num Windows de verdade (onde a escala da tela aumenta texto
+    e janela juntos): lá, "cabe na janela mínima" se confere numa janela aumentada na mesma proporção."""
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QApplication
+
+    return max(1.0, QFontMetrics(QApplication.font()).height() / REFERENCE_LINE)
+
+
+def scaled(width, height):
+    scale = font_scale()
+    return round(width * scale), round(height * scale)
 
 
 def visible_parts(container, kinds):
@@ -51,6 +69,11 @@ def visible_parts(container, kinds):
 
     walk(container)
     return found
+
+
+def name(widget):
+    """O texto do widget, para a mensagem de erro (o ícone não tem texto: vale o nome da classe)."""
+    return f'"{widget.text()}"' if hasattr(widget, 'text') else type(widget).__name__
 
 
 def rect_in(widget, container):
@@ -91,6 +114,21 @@ class FlowLayoutTests(unittest.TestCase):
         for button in buttons:
             self.assertTrue(holder.rect().contains(button.geometry()), button.text())
             self.assertGreaterEqual(button.width(), button.sizeHint().width())
+
+    def test_centered_lines_sit_in_the_middle(self):
+        buttons = self.buttons(2)
+        holder = QWidget()
+        self.addCleanup(holder.deleteLater)
+        layout = FlowLayout(holder, 6, Qt.AlignHCenter)
+        for button in buttons:
+            layout.addWidget(button)
+        width = layout.sizeHint().width() + 100
+        holder.resize(width, layout.heightForWidth(width))
+        holder.show()
+        self.app.processEvents()
+        left = buttons[0].geometry().left()
+        right = width - buttons[-1].geometry().right() - 1
+        self.assertLessEqual(abs(left - right), 2)
 
     def test_hidden_items_take_no_room(self):
         buttons = self.buttons(3)
@@ -208,7 +246,7 @@ class ToolScreenTests(WindowCase):
         for tool_id, parts in cases:
             page = self.window.open_tool(tool_id)
             page.add_paths([str(self.make_pdf(pages=3))])
-            for size in (MINIMUM, (1100, 700), (1500, 940)):
+            for size in (scaled(*MINIMUM), scaled(1100, 700), scaled(1500, 940)):
                 self.resize(*size)
                 row, hint = parts(page)
                 where = f'{tool_id} {size}'
@@ -226,7 +264,7 @@ class ToolScreenTests(WindowCase):
             page.add_paths([str(self.make_pdf('a.pdf')), str(self.make_pdf('b.pdf'))])
             picker = page.crop or page.areas
             self.wait_until(lambda picker=picker: picker.canvas.image is not None)
-            for size in ((800, 600), (1100, 700)):
+            for size in (scaled(800, 600), scaled(1100, 700)):
                 self.resize(*size)
                 where = f'{tool_id} {size}'
                 self.assert_inside(picker.view, page.files_card, where)
@@ -314,7 +352,7 @@ class RenamerScreenTests(WindowCase):
     def test_the_list_header_is_never_cut(self):
         """Regressão: numa janela média, o título "Arquivos do lote" e o botão "Próximo a revisar" apareciam cortados."""
         page = self.window.open_tool('renamer')
-        for size in (MINIMUM, (1100, 700), (1500, 940)):
+        for size in (scaled(*MINIMUM), scaled(1100, 700), scaled(1500, 940)):
             self.resize(*size)
             where = f'renamer {size}'
             title = page.list_head.lead
@@ -333,19 +371,22 @@ class RenamerScreenTests(WindowCase):
         self.assertIn('F3', page.next_btn.toolTip())  # o nome inteiro e o atalho continuam na dica do botão
 
     def test_the_empty_batch_invite_fits_a_low_window(self):
-        """Regressão: na janela mínima, o ícone, os textos e os botões da lista vazia ficavam uns por cima dos
-        outros."""
+        """Regressão: na janela mínima, e também entre 600 e 700 px de altura, o ícone, os textos e os botões da lista
+        vazia ficavam uns por cima dos outros. Agora ela mostra só o que cabe na altura dela."""
         page = self.window.open_tool('renamer')
-        self.resize(*MINIMUM)
-        self.assertTrue(page.empty_icon.isHidden())
         zone = page.list_stack.currentWidget()
-        parts = visible_parts(zone, (QLabel, QPushButton))
-        self.assertTrue(parts)
-        for first, second in itertools.combinations(parts, 2):
-            a, b = rect_in(first, zone), rect_in(second, zone)
-            self.assertFalse(a.intersects(b), f'"{first.text()}" por cima de "{second.text()}"')
-        self.resize(1500, 940)
-        self.assertFalse(page.empty_icon.isHidden())
+        for size in (MINIMUM, (780, 600), (780, 640), (1000, 600), (1100, 600), (1300, 620)):
+            self.resize(*scaled(*size))
+            where = f'renamer {size}'
+            parts = visible_parts(zone, (QLabel, QPushButton, type(page.empty_icon)))
+            self.assertIn(page.empty_title, parts, where)  # o título e os botões ficam sempre
+            self.assertTrue(all(button in parts for button in page.empty_buttons), where)
+            for first, second in itertools.combinations(parts, 2):  # o ícone também entra na conta
+                a, b = rect_in(first, zone), rect_in(second, zone)
+                self.assertFalse(a.intersects(b), f'{where}: {name(first)} por cima de {name(second)}')
+        self.resize(*scaled(1500, 940))
+        for part in (page.empty_icon, page.empty_hint, page.empty_steps):
+            self.assertFalse(part.isHidden())  # com espaço, o convite completo volta
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 import fitz
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -493,15 +493,13 @@ class RenamerPage(QWidget):
         title.setWordWrap(True)
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
+        self.empty_title = title
         hint = QLabel('PDF ou imagens (JPG, PNG, TIFF, BMP, WEBP). Também dá para soltar uma pasta inteira.')
         hint.setObjectName('hint')
         hint.setWordWrap(True)
         hint.setAlignment(Qt.AlignCenter)
         layout.addWidget(hint)
         self.empty_hint = hint
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addStretch(1)
         add = QPushButton('Adicionar arquivos')
         add.setProperty('variant', 'primary')
         add.clicked.connect(self.select_files)
@@ -509,10 +507,11 @@ class RenamerPage(QWidget):
         folder.clicked.connect(self.select_folder)
         icons.set_themed_icon(add, 'add', 'on_brand', 16)
         icons.set_themed_icon(folder, 'folder', 'ink', 16)
-        row.addWidget(add)
-        row.addWidget(folder)
-        row.addStretch(1)
-        layout.addLayout(row)
+        self.empty_buttons = (add, folder)
+        # Os dois botões lado a lado, centralizados; se não couberem (fonte larga na janela mínima), um desce para
+        # baixo do outro em vez de ficar espremido com o texto cortado.
+        self.empty_row = flow_widget([add, folder], spacing=8, alignment=Qt.AlignHCenter)
+        layout.addWidget(self.empty_row)
         steps = QLabel('1. Adicione  ·  2. Analise  ·  3. Confira e exporte com os nomes novos')
         steps.setObjectName('hint')
         steps.setWordWrap(True)
@@ -520,7 +519,32 @@ class RenamerPage(QWidget):
         layout.addWidget(steps)
         self.empty_steps = steps
         layout.addStretch(1)
+        self.empty_zone = zone
+        zone.installEventFilter(self)  # mostra o que couber na altura dela (veja fit_empty_state)
         return zone
+
+    def fit_empty_state(self):
+        """A lista vazia mostra o que cabe na altura dela: o título e os botões sempre; a dica, os passos e o ícone só
+        se couberem, nessa ordem. Com um limite fixo de altura da janela, numa janela de 600 a 700 px eles voltavam
+        e ficavam por cima dos botões."""
+        zone, layout = self.empty_zone, self.empty_layout
+        margins = layout.contentsMargins()
+        width = max(1, zone.contentsRect().width() - margins.left() - margins.right())
+
+        def height_of(widget):
+            height = widget.heightForWidth(width) if widget.hasHeightForWidth() else -1
+            if height < 0:  # o ícone diz que depende da largura, mas não sabe a conta (-1): vale o tamanho dele
+                height = widget.sizeHint().height()
+            return max(height, widget.minimumHeight())
+
+        available = zone.contentsRect().height() - margins.top() - margins.bottom()
+        used = height_of(self.empty_title) + layout.spacing() + height_of(self.empty_row)
+        for widget in (self.empty_hint, self.empty_steps, self.empty_icon):
+            needed = layout.spacing() + height_of(widget)
+            fits = used + needed <= available
+            widget.setVisible(fits)
+            if fits:
+                used += needed
 
     def _build_preview_card(self):
         card, layout = make_card(16)
@@ -1510,16 +1534,18 @@ class RenamerPage(QWidget):
         self.search_edit.setMaximumWidth(150 if narrow else 260)
         self.tree.setColumnWidth(0, 130 if narrow else 220)
         self.tip_label.setVisible(not short)
-        # Janela baixa: o convite da lista vazia só com o título e os botões (o ícone, a dica e os passos sobrepunham
-        # os botões e os textos), e os botões da barra de cima um pouco mais baixos.
-        for widget in (self.empty_icon, self.empty_hint, self.empty_steps):
-            widget.setVisible(not short)
+        # Janela baixa: o convite da lista vazia com menos margem (o que ele mostra depende da altura dele: veja
+        # fit_empty_state) e os botões da barra de cima um pouco mais baixos.
         side, top = (12 if narrow else 24), (6 if short else 16)  # na janela mínima, os dois botões cabem lado a lado
         self.empty_layout.setContentsMargins(side, top, side, top)
         for widget in self.toolbar_buttons:
             widget.setFixedHeight(34 if short else 40)
         self.select_files_btn.setText('Adicionar' if narrow else 'Adicionar arquivos')
         self.select_folder_btn.setText('Pasta' if narrow else 'Selecionar pasta')
+        for button, (short_text, long_text) in zip(
+            self.empty_buttons, (('Adicionar', 'Adicionar arquivos'), ('Pasta', 'Selecionar pasta'))
+        ):
+            button.setText(short_text if narrow else long_text)  # os mesmos textos curtos da barra de cima
         self.chapa_check.setText('Matrícula' if narrow else 'Matrícula/Chapa')
         self.mes_check.setText('Mês' if narrow else 'Mês da folha')
         self.prev_page_btn.setText('Anterior' if narrow else 'Página anterior')
@@ -1529,3 +1555,9 @@ class RenamerPage(QWidget):
         if narrow:
             total = max(self.splitter.width(), 1)
             self.splitter.setSizes([max(300, total - 330), 300])
+        self.fit_empty_state()  # margens e textos dos botões mudaram
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, 'empty_zone', None) and event.type() == QEvent.Resize:
+            self.fit_empty_state()
+        return super().eventFilter(watched, event)

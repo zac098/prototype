@@ -12,13 +12,15 @@ from PySide6.QtWidgets import QGridLayout, QLayout, QSizePolicy, QWidget
 
 class FlowLayout(QLayout):
     """Itens lado a lado; o que não cabe desce para a linha de baixo. Prefere tudo numa linha só (sizeHint), e nunca
-    fica mais estreito que o maior item (minimumSize). Com Qt.AlignRight, cada linha encosta à direita."""
+    fica mais estreito que o maior item (minimumSize). Com Qt.AlignRight, cada linha encosta à direita; com
+    Qt.AlignHCenter, fica no meio."""
 
     def __init__(self, parent=None, spacing=8, alignment=Qt.AlignLeft):
         super().__init__(parent)
         self._items = []
         self._gap = spacing
         self._right = bool(alignment & Qt.AlignRight)
+        self._center = bool(alignment & Qt.AlignHCenter)
         self.setContentsMargins(0, 0, 0, 0)
 
     def __del__(self):
@@ -118,7 +120,7 @@ class FlowLayout(QLayout):
                     if grow > 0:
                         widths[id(item)] += grow
                         spare -= grow
-            x = area.left() + (spare if self._right else 0)
+            x = area.left() + (spare if self._right else spare // 2 if self._center else 0)
             for item in line:
                 hint = self._hint(item)
                 width = widths[id(item)]
