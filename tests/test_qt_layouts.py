@@ -35,17 +35,21 @@ if HAS_QT:
     from rdf.qt.window import MainWindow
 
 MINIMUM = (780, 520)
-REFERENCE_LINE = 16  # altura de linha (px) da fonte de 10 pt numa tela comum, onde a janela mínima foi medida
+PROBE_TEXT = 'Arraste aqui as folhas de ponto'
+PROBE_SIZE = (204, 16)  # tamanho desse texto numa tela comum (fonte DejaVu, a mais larga das medidas com o tema)
 
 
 def font_scale():
     """Quanto o texto desta máquina é maior que o de uma tela comum, em relação à janela. No CI do Windows a plataforma
-    "offscreen" desenha a fonte cerca de 1,5 vez maior que num Windows de verdade (onde a escala da tela aumenta texto
-    e janela juntos): lá, "cabe na janela mínima" se confere numa janela aumentada na mesma proporção."""
-    from PySide6.QtGui import QFontMetrics
-    from PySide6.QtWidgets import QApplication
+    "offscreen" desenha o texto do tema cerca de 1,5 vez maior que num Windows de verdade (onde a escala da tela
+    aumenta texto e janela juntos): lá, "cabe na janela mínima" se confere numa janela aumentada na mesma proporção.
 
-    return max(1.0, QFontMetrics(QApplication.font()).height() / REFERENCE_LINE)
+    A medida é de um texto com o tema aplicado: a fonte padrão do app sai do tamanho normal lá, e não mostra isso."""
+    probe = QLabel(PROBE_TEXT)
+    probe.ensurePolished()
+    size = probe.sizeHint()
+    probe.deleteLater()
+    return max(1.0, size.width() / PROBE_SIZE[0], size.height() / PROBE_SIZE[1])
 
 
 def scaled(width, height):
