@@ -3,17 +3,25 @@
 Arraste sobre a página para desenhar uma área; arraste uma área para movê-la ou um canto para mudar o tamanho; o X no
 canto (ou Delete) apaga. As setas trocam de página. Cada área fica guardada como fração da página em que foi
 desenhada, e a ferramenta apaga de verdade o que estiver embaixo (texto e imagem), mesmo em PDF escaneado.
+
+O zoom (rdf.qt.zoom) amplia a página para marcar com precisão um CPF ou uma assinatura pequena; a imagem é redesenhada
+maior quando o zoom passa da que veio.
 """
+
+import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from rdf.qt import theme
+from rdf.qt.layouts import ResponsiveRow, flow_widget
 from rdf.qt.theme import COLORS
 from rdf.qt.thumbnails import ThumbnailLoader
+from rdf.qt.zoom import ZoomArea, ZoomControls
 
 RENDER_WIDTH = 1100
+MAX_RENDER_WIDTH = 2400  # página ampliada: até esta largura (em pixels) a imagem é redesenhada nítida
 MIN_SIDE = 6  # pixels: um clique sem arrastar não vira área
 GRAB = 10
 CLOSE_SIZE = 16
@@ -27,7 +35,7 @@ class AreaCanvas(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
-        self.setMinimumSize(280, 320)
+        self.setMinimumSize(60, 60)  # quem decide o tamanho é a área do zoom (rdf.qt.zoom)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName('Página: arraste para desenhar uma área de tarja')
@@ -51,6 +59,11 @@ class AreaCanvas(QWidget):
         self.selected = None
         self.update()
 
+    def replace_image(self, image):
+        """A mesma página, redesenhada com mais detalhe (zoom): a área escolhida continua escolhida."""
+        self.image = QImage(image)
+        self.update()
+
     def clear_areas(self):
         self.areas, self.selected = [], None
         self.update()
@@ -64,6 +77,8 @@ class AreaCanvas(QWidget):
         if self.image is None:
             return QRectF()
         area = QRectF(self.rect()).adjusted(16, 16, -16, -16)
+        if area.width() <= 0 or area.height() <= 0:
+            return QRectF()
         width = min(area.width(), area.height() / self.ratio)
         height = width * self.ratio
         return QRectF(area.center().x() - width / 2, area.center().y() - height / 2, width, height)
@@ -228,7 +243,7 @@ class AreaCanvas(QWidget):
 
 
 class AreaPicker(QWidget):
-    """As áreas da tarja, com a troca de página e "Limpar áreas". changed() avisa a tela."""
+    """As áreas da tarja, com a troca de página, "Limpar áreas" e o zoom. changed() avisa a tela."""
 
     changed = Signal()
 
@@ -237,37 +252,52 @@ class AreaPicker(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        top = QHBoxLayout()
         self.hint = QLabel(
             'Arraste sobre a página para marcar o que esconder (nome, assinatura, um carimbo...). O X apaga a área.'
         )
         self.hint.setObjectName('hint')
         self.hint.setWordWrap(True)
-        top.addWidget(self.hint, 1)
         self.previous_button = QPushButton('←')
         self.previous_button.setAccessibleName('Página anterior')
+        self.previous_button.setToolTip('Página anterior')
         self.page_label = QLabel('')
+        self.page_label.setObjectName('hint')
         self.next_button = QPushButton('→')
         self.next_button.setAccessibleName('Próxima página')
+        self.next_button.setToolTip('Próxima página')
         self.clear_button = QPushButton('Limpar áreas')
+        self.clear_button.setToolTip('Apagar todas as áreas desenhadas, em todas as páginas')
         for widget in (self.previous_button, self.next_button, self.clear_button):
             widget.setProperty('size', 'small')
-        top.addWidget(self.previous_button)
-        top.addWidget(self.page_label)
-        top.addWidget(self.next_button)
-        top.addWidget(self.clear_button)
-        layout.addLayout(top)
+            widget.setMinimumWidth(widget.sizeHint().width())  # nunca menor que o texto ("impar área")
+        self.pages = QWidget()
+        pages = QHBoxLayout(self.pages)
+        pages.setContentsMargins(0, 0, 0, 0)
+        pages.setSpacing(4)
+        pages.addWidget(self.previous_button)
+        pages.addWidget(self.page_label)
+        pages.addWidget(self.next_button)
         self.canvas = AreaCanvas()
         self.canvas.setObjectName('areaCanvas')
-        layout.addWidget(self.canvas, 1)
+        self.view = ZoomArea(self.canvas)
+        self.zoom_controls = ZoomControls(self.view, shortcut_scope=self)
+        # Páginas, "Limpar áreas" e zoom quebram de linha quando não cabem; a dica sobe para a própria linha quando
+        # não sobra espaço para ela ao lado (numa janela estreita, ela virava uma coluna de uma palavra por linha).
+        self.controls = flow_widget([self.pages, self.clear_button, self.zoom_controls], spacing=10)
+        self.top = ResponsiveRow(self.hint, self.controls, lead_min=240)
+        layout.addWidget(self.top)
+        layout.addWidget(self.view, 1)
         self.previous_button.clicked.connect(lambda: self.show_page(self.canvas.page - 1))
         self.next_button.clicked.connect(lambda: self.show_page(self.canvas.page + 1))
         self.clear_button.clicked.connect(self.canvas.clear_areas)
         self.canvas.changed.connect(self._on_changed)
         self.path, self.sizes = None, []
+        self.render_width = RENDER_WIDTH
+        self._shown = None  # (arquivo, página) com a imagem já na tela
         self.loader = ThumbnailLoader(self)
         self.loader.ready.connect(self._on_image)
         self.loader.failed.connect(lambda _path, reason: self.canvas.set_message(f'Prévia indisponível: {reason}'))
+        self.view.zoomChanged.connect(lambda _zoom: self.sharpen())
         theme.manager().changed.connect(self.canvas.update)
         self._update_buttons()
 
@@ -277,30 +307,53 @@ class AreaPicker(QWidget):
         self.path, self.sizes = str(path), list(sizes)
         if changed_file:
             self.canvas.areas = [area for area in self.canvas.areas if area[0] < len(self.sizes)]
+            self.view.fit()  # outro arquivo: começa com a página inteira à vista
+            self.render_width = RENDER_WIDTH
         self.show_page(0)
 
     def clear(self, message='Adicione um PDF para desenhar as áreas com o mouse.'):
         self.loader.cancel()
-        self.path, self.sizes = None, []
+        self.path, self.sizes, self._shown = None, [], None
+        self.view.fit()
         self.canvas.set_message(message)
         self._update_buttons()
 
     def show_page(self, page):
+        """Troca de página mantendo o zoom: em formulários iguais, o campo a tarjar fica no mesmo lugar."""
         if not self.sizes:
             return
         page = max(0, min(len(self.sizes) - 1, page))
         self.canvas.page = page
+        self._shown = None
         self.canvas.set_message('Carregando a página…')
-        self.loader.request(self.path, [page], RENDER_WIDTH)
+        self.loader.request(self.path, [page], self.render_width)
         self._update_buttons()
 
     def areas(self):
         return [tuple(area) for area in self.canvas.areas]
 
+    def wanted_width(self):
+        """Largura (em pixels de verdade da tela) com que a página aparece agora."""
+        return self.canvas.page_rect().width() * self.devicePixelRatioF()
+
+    def sharpen(self):
+        """Ampliou além da imagem desenhada: pede outra, maior (até MAX_RENDER_WIDTH), para a página ficar nítida."""
+        if self._shown is None or self.render_width >= MAX_RENDER_WIDTH:
+            return
+        wanted = self.wanted_width()
+        if wanted > self.render_width * 1.05:
+            self.render_width = min(MAX_RENDER_WIDTH, int(math.ceil(wanted / 400) * 400))
+            self.loader.request(self.path, [self.canvas.page], self.render_width)
+
     def _on_image(self, path, index, image):
-        if path == self.path and index == self.canvas.page:
-            width, height = self.sizes[index]
-            self.canvas.set_page(index, image, width, height)
+        if path != self.path or index != self.canvas.page:
+            return
+        if self._shown == (path, index):
+            self.canvas.replace_image(image)  # a mesma página, mais nítida
+            return
+        width, height = self.sizes[index]
+        self.canvas.set_page(index, image, width, height)
+        self._shown = (path, index)
 
     def _on_changed(self):
         self._update_buttons()
@@ -309,6 +362,7 @@ class AreaPicker(QWidget):
     def _update_buttons(self):
         total = len(self.sizes)
         self.page_label.setText(f'Página {self.canvas.page + 1} de {total}' if total else '')
+        self.pages.setVisible(total > 1)  # uma página só: as setas não têm o que fazer
         self.previous_button.setEnabled(total > 1 and self.canvas.page > 0)
         self.next_button.setEnabled(total > 1 and self.canvas.page < total - 1)
         self.clear_button.setEnabled(bool(self.canvas.areas))

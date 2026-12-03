@@ -54,9 +54,11 @@ SHORTCUTS = (
         (
             ('Ctrl+O', 'Adicionar arquivos'),
             ('Ctrl+Enter', 'Executar a ferramenta'),
-            ('Delete', 'Tirar os selecionados da lista'),
+            ('Delete', 'Tirar da lista os arquivos selecionados (na página, apaga a área ou a página escolhida)'),
             ('Ctrl+P', 'Imprimir (em Unir PDF)'),
             ('Ctrl+A', 'Selecionar todas as páginas (nas miniaturas)'),
+            ('Ctrl + roda do mouse', 'Ampliar a página (Cortar margens, Tarjar dados) ou as miniaturas'),
+            ('Ctrl+  +  /  Ctrl+  −  /  Ctrl+0', 'Ampliar, diminuir ou ver a página inteira (Cortar, Tarjar)'),
         ),
     ),
     (
