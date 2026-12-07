@@ -8,6 +8,7 @@ Ferramenta interna de automacao documental com OCR, classificacao, revisao human
 ALTERACOES DESTA EDICAO (4.4.0)
 - Zoom no Cortar margens e no Tarjar dados: botoes - e +, Ctrl + roda do mouse (amplia onde esta o ponteiro) e Ctrl 0 para ver a pagina inteira.
 - Miniaturas das paginas em quatro tamanhos (Remover, Extrair e Organizar); a previa do arquivo cresce com a janela.
+- Renomear folhas: cancelar a analise agora e na hora, e um arquivo que nao e folha de ponto nao prende mais a analise (ate 30 s por arquivo; passou disso, fica como nao identificado para conferir a mao).
 - Correcao: no Tarjar dados, a tecla Delete tirava o arquivo da lista em vez de apagar a area escolhida; no Organizar, Delete nao tirava a pagina.
 - Correcao: em janelas pequenas, botoes uns por cima dos outros (Unir PDF, Imagem para PDF), dicas espremidas, pagina do corte cortada embaixo e textos cortados no renomeador.
 

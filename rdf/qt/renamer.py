@@ -47,6 +47,7 @@ from rdf.core.batch import FILTERS, Batch, read_session_file, row_from_result, s
 from rdf.core.config import OUTPUT_FORMATS
 from rdf.core.fitz_lock import FITZ_LOCK
 from rdf.core.io_files import INPUT_EXTENSIONS
+from rdf.core.ocr import READ_BUDGET_SECONDS, RECHECK_BUDGET_SECONDS, TIME_EXCEEDED_METHOD
 from rdf.qt import dialogs, icons, theme
 from rdf.qt.busy import Responsive
 from rdf.qt.layouts import ResponsiveRow, flow_widget
@@ -159,10 +160,11 @@ class _AnalysisWorker(QObject):
     fatal = Signal(object)
     finished = Signal()
 
-    def __init__(self, files, pages, build_row, cancel_event, discard_event, analyze):
+    def __init__(self, files, pages, build_row, cancel_event, discard_event, analyze, budget=None):
         super().__init__()
         self.files, self.pages, self.build_row = files, pages, build_row
         self.cancel_event, self.discard_event, self.analyze = cancel_event, discard_event, analyze
+        self.budget = budget
 
     def run(self):
         def emit(kind, data):
@@ -176,7 +178,14 @@ class _AnalysisWorker(QObject):
                 self.fatal.emit(data)
 
         analysis_runner.run_analysis(
-            self.files, self.pages, self.build_row, emit, self.cancel_event, self.discard_event, analyze=self.analyze
+            self.files,
+            self.pages,
+            self.build_row,
+            emit,
+            self.cancel_event,
+            self.discard_event,
+            analyze=self.analyze,
+            budget=self.budget,
         )
         self.finished.emit()
 
@@ -960,8 +969,10 @@ class RenamerPage(QWidget):
             return row_from_result(path, result, options, fmt, sources, pages.get(path, 0))
 
         self._thread = QThread(self)
+        # "Verificar selecionados" é a segunda chance de um arquivo difícil: tem mais tempo de leitura.
+        budget = RECHECK_BUDGET_SECONDS if selected_only else READ_BUDGET_SECONDS
         self._worker = _AnalysisWorker(
-            self.analysis_files, pages, build_row, self.cancel_event, self.discard_event, self.analyze_function
+            self.analysis_files, pages, build_row, self.cancel_event, self.discard_event, self.analyze_function, budget
         )
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
@@ -986,7 +997,7 @@ class RenamerPage(QWidget):
             self.discard_event.set()
         self.cancel_event.set()
         self.cancel_btn.setEnabled(False)
-        self.set_status('Cancelamento solicitado. Finalizando os arquivos que já estão em leitura...')
+        self.set_status('Cancelando: as leituras em andamento estão sendo interrompidas...')
 
     def on_analysis_row(self, row):
         self.batch.accept_row(row)
@@ -1043,10 +1054,22 @@ class RenamerPage(QWidget):
                 f'{self.analysis_completed} arquivo(s) foram processados.\n{pending} arquivo(s) continuam pendentes.',
             )
         else:
-            self.set_status('Análise concluída. Revise os itens antes de exportar.')
+            slow = self.time_exceeded(self.analysis_files)
+            note = (
+                f' {slow} arquivo(s) passaram de {READ_BUDGET_SECONDS} s de leitura e ficaram como não identificados'
+                ' (não parecem folha, atestado nem declaração): confira, ou use "Verificar selecionados" para uma'
+                ' leitura mais longa.'
+                if slow
+                else ''
+            )
+            self.set_status('Análise concluída. Revise os itens antes de exportar.' + note)
         self.update_summary()
         self.apply_filter()
         self.schedule_save()
+
+    def time_exceeded(self, paths):
+        """Quantos destes arquivos pararam pelo tempo de leitura nesta análise."""
+        return sum(1 for path in paths if (self.batch.rows.get(path) or {}).get('method') == TIME_EXCEEDED_METHOD)
 
     # ---- ações sobre os selecionados -----------------------------------------------------
     def _need_idle(self, text='Aguarde a análise terminar.'):

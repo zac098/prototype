@@ -8,6 +8,9 @@
 - **A prévia do arquivo cresce com a janela.** Antes ela ficava sempre pequena, sobrando espaço embaixo.
 
 ### Correções
+- **Renomear folhas: cancelar agora é na hora.** Antes, o cancelamento esperava terminar a leitura de cada arquivo em andamento, o que podia levar mais de dois minutos (com a janela presa no cursor de espera ao sair da tela). Agora as leituras em andamento são interrompidas na hora, e esses arquivos continuam pendentes.
+- **Renomear folhas: um arquivo que não é folha de ponto não prende mais a análise.** Ele passava por todas as tentativas de leitura e levava de 2 a 3 minutos. Agora cada arquivo tem até 30 segundos de leitura (as folhas de verdade levam poucos segundos); passou disso, fica como "Não identificado" (leitura: "Tempo esgotado") para conferir à mão. "Verificar selecionados" dá até 2 minutos para um arquivo difícil.
+- Renomear folhas: a leitura (Tesseract) roda com prioridade baixa, então a janela continua respondendo mesmo com todos os núcleos ocupados.
 - **Tarjar dados: a tecla Delete tirava o arquivo da lista** em vez de apagar a área escolhida. E no Organizar páginas o Delete não tirava a página. Agora o Delete age no que está em foco: a área, a página ou, na lista, o arquivo.
 - Numa janela pequena, os botões do Unir PDF e do Imagem para PDF ficavam uns por cima dos outros. Agora eles quebram de linha.
 - Na Tarja e nas miniaturas, a dica ao lado dos botões virava uma coluna estreita, cortada embaixo, e o botão "Limpar áreas" aparecia como "impar área". A dica agora sobe para a própria linha quando não cabe ao lado.
