@@ -538,14 +538,23 @@ def pdf_to_text(source, dest, layout='Texto corrido', progress=_noop):
 # ---- editar --------------------------------------------------------------------------------
 
 
-def rotate_pdf(source, dest, angle='90° para a direita', spec='', progress=_noop):
+def rotate_pdf(source, dest, angle='90° para a direita', spec='', progress=_noop, turns=None):
+    """Gira as páginas de spec (vazio: todas) pelo ângulo. turns ({página: graus}, de 0) dá um giro para cada página,
+    escolhido nas miniaturas; páginas que o PDF não tem são ignoradas (vale para vários PDFs de uma vez)."""
     degrees = ROTATIONS.get(angle, 90)
     with edit_pdf(source, dest) as (document, temp):
-        indexes = _pages(spec, document.page_count) if (spec or '').strip() else range(document.page_count)
-        indexes = list(indexes)
-        for index in indexes:
+        if turns is not None:
+            plan = {int(index): int(value) % 360 for index, value in turns.items()}
+            plan = {index: value for index, value in plan.items() if value and 0 <= index < document.page_count}
+            if not plan:
+                raise PdfToolError('Nenhuma página girada: gire as páginas nas miniaturas ou escolha outras opções.')
+        else:
+            indexes = _pages(spec, document.page_count) if (spec or '').strip() else range(document.page_count)
+            plan = dict.fromkeys(indexes, degrees)
+        for index, value in plan.items():
             page = document[index]
-            page.set_rotation((page.rotation + degrees) % 360)
+            page.set_rotation((page.rotation + value) % 360)
+        indexes = list(plan)
         _save(document, temp)
     return Result([Path(dest)], f'{len(indexes)} página' + ('s giradas.' if len(indexes) != 1 else ' girada.'))
 
@@ -581,6 +590,29 @@ def _format_number(style, number, total):
     }.get(style, str(number))
 
 
+NUMBER_MARGIN = 30  # pontos entre o número e a borda da página
+
+
+def number_anchor(rect, position, size, width):
+    """Onde o texto do número começa (ponto da linha de base), na página como aparece na tela. Usado também pela
+    prévia, para desenhar os pontos de clique nas mesmas posições."""
+    if 'direita' in position:
+        x = rect.x1 - NUMBER_MARGIN - width
+    elif 'esquerda' in position:
+        x = rect.x0 + NUMBER_MARGIN
+    else:
+        x = (rect.x0 + rect.x1 - width) / 2
+    y = rect.y0 + NUMBER_MARGIN + size if position.startswith('Superior') else rect.y1 - NUMBER_MARGIN
+    return fitz.Point(x, y)
+
+
+def stamp_page_number(page, text, position, size):
+    """Escreve o número numa página (o mesmo desenho no PDF salvo e na prévia)."""
+    width = fitz.get_text_length(text, fontname='helv', fontsize=size)
+    point = number_anchor(page.rect, position, size, width) * page.derotation_matrix
+    page.insert_text(point, text, fontsize=size, fontname='helv', color=(0.15, 0.15, 0.15), rotate=page.rotation)
+
+
 def add_page_numbers(
     source,
     dest,
@@ -596,31 +628,18 @@ def add_page_numbers(
         if not 1 <= int(start_page) <= total:
             raise PdfToolError(f'"Começar na página" deve estar entre 1 e {total}.')
         size = max(6, min(48, int(size)))
-        margin = 30
         for index in range(int(start_page) - 1, total):
-            page = document[index]
             text = _format_number(
                 style, int(first) + index - (int(start_page) - 1), int(first) + total - int(start_page)
             )
-            width = fitz.get_text_length(text, fontname='helv', fontsize=size)
-            area = page.rect
-            if 'direita' in position:
-                x = area.x1 - margin - width
-            elif 'esquerda' in position:
-                x = area.x0 + margin
-            else:
-                x = (area.x0 + area.x1 - width) / 2
-            y = area.y0 + margin + size if position.startswith('Superior') else area.y1 - margin
-            point = fitz.Point(x, y) * page.derotation_matrix
-            page.insert_text(
-                point, text, fontsize=size, fontname='helv', color=(0.15, 0.15, 0.15), rotate=page.rotation
-            )
+            stamp_page_number(document[index], text, position, size)
             progress((index + 1) / total, f'Numerando página {index + 1} de {total}')
         _save(document, temp)
     return Result([Path(dest)], 'Números de página adicionados.')
 
 
-def add_watermark(source, dest, text, size=60, opacity=30, angle='Diagonal', color='Cinza', progress=_noop):
+def watermark_settings(text, size=60, opacity=30, angle='Diagonal', color='Cinza'):
+    """Os valores da marca d'água já conferidos: (texto, tamanho, opacidade 0-1, cor RGB, ângulo em graus)."""
     text = (text or '').strip()
     if not text:
         raise PdfToolError('Digite o texto da marca d\'água.')
@@ -628,29 +647,81 @@ def add_watermark(source, dest, text, size=60, opacity=30, angle='Diagonal', col
     alpha = max(5, min(100, int(opacity))) / 100
     rgb = WATERMARK_COLORS.get(color, WATERMARK_COLORS['Cinza'])
     visual_angle = 45 if angle == 'Diagonal' else 0  # diagonal subindo da esquerda para a direita
+    return text, size, alpha, rgb, visual_angle
+
+
+def stamp_watermark(page, text, size, alpha, rgb, visual_angle):
+    """Escreve a marca d'água no centro de uma página (o mesmo desenho no PDF salvo e na prévia)."""
+    width = fitz.get_text_length(text, fontname='helv', fontsize=size)
+    center = (page.rect.tl + page.rect.br) / 2
+    origin = fitz.Point(center.x - width / 2, center.y + size * 0.3)
+    pivot = center * page.derotation_matrix
+    point = origin * page.derotation_matrix
+    page.insert_text(
+        point,
+        text,
+        fontsize=size,
+        fontname='helv',
+        color=rgb,
+        fill_opacity=alpha,
+        stroke_opacity=alpha,
+        rotate=page.rotation,
+        morph=(pivot, fitz.Matrix(visual_angle)) if visual_angle else None,
+        overlay=True,
+    )
+
+
+def add_watermark(source, dest, text, size=60, opacity=30, angle='Diagonal', color='Cinza', progress=_noop):
+    settings = watermark_settings(text, size, opacity, angle, color)
     with edit_pdf(source, dest) as (document, temp):
         total = document.page_count
-        width = fitz.get_text_length(text, fontname='helv', fontsize=size)
         for index, page in enumerate(document):
-            center = (page.rect.tl + page.rect.br) / 2
-            origin = fitz.Point(center.x - width / 2, center.y + size * 0.3)
-            pivot = center * page.derotation_matrix
-            point = origin * page.derotation_matrix
-            page.insert_text(
-                point,
-                text,
-                fontsize=size,
-                fontname='helv',
-                color=rgb,
-                fill_opacity=alpha,
-                stroke_opacity=alpha,
-                rotate=page.rotation,
-                morph=(pivot, fitz.Matrix(visual_angle)) if visual_angle else None,
-                overlay=True,
-            )
+            stamp_watermark(page, *settings)
             progress((index + 1) / total, f'Aplicando marca d\'água na página {index + 1} de {total}')
         _save(document, temp)
     return Result([Path(dest)], 'Marca d\'água aplicada em todas as páginas.')
+
+
+def preview_stamp(source, kind, values, width=900):
+    """A página que vai receber a marca d'água ou o número, desenhada com eles, sem gravar nada: o mesmo código do
+    PDF salvo, aplicado a uma cópia da página na memória. kind: 'watermark' ou 'numbers'; values: as opções da
+    ferramenta. Devolve (largura, altura, bytes por linha, bytes RGB, índice da página, (largura, altura) da página em
+    pontos).
+
+    Um valor que ainda não serve (texto vazio, página de início fora do PDF) mostra a página sem o carimbo."""
+    with open_pdf(source) as document:
+        index = 0
+        if kind == 'numbers':
+            index = max(0, min(document.page_count - 1, int(values.get('start') or 1) - 1))
+        copy = fitz.open()
+        try:
+            copy.insert_pdf(document, from_page=index, to_page=index)
+            page = copy[0]
+            try:
+                if kind == 'watermark':
+                    stamp_watermark(
+                        page,
+                        *watermark_settings(
+                            values.get('text'),
+                            values.get('size', 60),
+                            values.get('opacity', 30),
+                            values.get('angle', 'Diagonal'),
+                            values.get('color', 'Cinza'),
+                        ),
+                    )
+                elif kind == 'numbers':
+                    total = document.page_count
+                    first, start = int(values.get('first') or 1), index + 1
+                    text = _format_number(values.get('style', '1'), first, first + total - start)
+                    size = max(6, min(48, int(values.get('size') or 10)))
+                    stamp_page_number(page, text, values.get('position', 'Inferior centralizado'), size)
+            except (PdfToolError, ValueError):
+                pass  # ainda digitando: a página aparece sem o carimbo
+            zoom = width / max(1.0, page.rect.width)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            return pix.width, pix.height, pix.stride, bytes(pix.samples), index, (page.rect.width, page.rect.height)
+        finally:
+            copy.close()
 
 
 def grayscale_pdf(source, dest, progress=_noop):

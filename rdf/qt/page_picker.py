@@ -5,13 +5,17 @@ Dois jeitos de usar:
   preenchido sozinho. Digitar no campo também marca as miniaturas.
 - "order" (Organizar páginas): arrastar as miniaturas (ou usar os botões ← →) muda a ordem; Delete tira a página.
   O campo recebe a nova ordem ("3, 1-2, 4-6").
+- "rotate" (Girar PDF): ↺ e ↻ giram as páginas escolhidas (nenhuma escolhida: todas; duplo clique gira uma), e a
+  miniatura já aparece girada. Cada página pode ter o seu giro (turnsChanged leva o giro de cada uma).
+- "split" (Dividir PDF): clicar numa página faz uma parte nova começar nela; cada parte tem uma cor e vira um
+  arquivo. O campo recebe os intervalos ("1-3, 4-6, 7-9").
 
 As miniaturas são desenhadas em segundo plano (rdf.qt.thumbnails), com o número da página por cima. Elas têm quatro
 tamanhos (as lupas na barra, ou Ctrl + roda do mouse sobre elas), e o escolhido fica guardado nas preferências.
 """
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut, QTransform
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -25,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from rdf.core import settings
-from rdf.pdftools.pages import PageRangeError, format_page_ranges, parse_page_ranges
+from rdf.pdftools.pages import PageRangeError, format_page_ranges, parse_page_groups, parse_page_ranges
 from rdf.qt import icons, theme
 from rdf.qt.layouts import ResponsiveRow, flow_widget
 from rdf.qt.theme import COLORS, FONT_FAMILY
@@ -40,18 +44,25 @@ MAX_PAGES = 2000  # acima disso a grade fica pesada demais: o campo de texto con
 BIG_DOCUMENT = 400  # acima disso, só os dois tamanhos menores (miniaturas grandes de tantas páginas pesam na memória)
 RENDER_MIN = QSize(THUMB.width() * 2, THUMB.height() * 2)  # o tamanho menor é desenhado em dobro (nítido com escala)
 PAGE_ROLE = Qt.UserRole
+# Uma cor por parte do Dividir (fortes o bastante para o número branco, nos dois temas); depois da última, repete.
+PART_COLORS = ('#0f766e', '#b45309', '#7c3aed', '#be123c', '#1d4ed8', '#4d7c0f')
 
 if len(THUMB_SIZES) != settings.THUMB_SIZES:  # pragma: no cover - aviso para quem mudar um e esquecer o outro
     raise RuntimeError('settings.THUMB_SIZES precisa ser igual ao número de tamanhos de miniatura')
 
 
-def _badge(image, number, removed=False, size=THUMB):
-    """A miniatura num quadro do tamanho certo, com o número da página num selo embaixo."""
+def _badge(image, number, removed=False, size=THUMB, turn=0, pill=None, starts_part=False):
+    """A miniatura num quadro do tamanho certo, com o número da página num selo embaixo.
+
+    turn: giro em graus (a miniatura aparece como vai ficar); pill: cor do selo (a cor da parte, no Dividir);
+    starts_part: uma barra na cor da parte, à esquerda, marca a página onde a parte começa."""
     canvas = QPixmap(size.width(), size.height())
     canvas.fill(Qt.transparent)
     painter = QPainter(canvas)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    if image is not None and not image.isNull() and turn % 360:
+        image = image.transformed(QTransform().rotate(turn % 360), Qt.SmoothTransformation)
     if image is not None and not image.isNull():
         scaled = image.scaled(size.width() - 4, size.height() - 4, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         x = (size.width() - scaled.width()) / 2
@@ -70,12 +81,17 @@ def _badge(image, number, removed=False, size=THUMB):
     painter.setFont(font)
     width = painter.fontMetrics().horizontalAdvance(label) + 14
     pill_height = painter.fontMetrics().height() + 4
-    pill = QRectF((size.width() - width) / 2, size.height() - pill_height - 4, width, pill_height)
+    pill_rect = QRectF((size.width() - width) / 2, size.height() - pill_height - 4, width, pill_height)
+    color = QColor(pill or (COLORS['danger'] if removed else COLORS['ink']))
+    if starts_part:
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(color)
+        painter.drawRoundedRect(QRectF(0, 2, 5, size.height() - 4), 2.5, 2.5)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(COLORS['danger'] if removed else COLORS['ink']))
-    painter.drawRoundedRect(pill, pill_height / 2, pill_height / 2)
-    painter.setPen(QColor(COLORS['surface']))
-    painter.drawText(pill, Qt.AlignCenter, label)
+    painter.setBrush(color)
+    painter.drawRoundedRect(pill_rect, pill_height / 2, pill_height / 2)
+    painter.setPen(QColor('#ffffff') if pill else QColor(COLORS['surface']))
+    painter.drawText(pill_rect, Qt.AlignCenter, label)
     painter.end()
     return canvas
 
@@ -94,10 +110,15 @@ class PagePicker(QWidget):
     """Miniaturas das páginas de um PDF. changed(texto) leva a escolha para o campo da ferramenta."""
 
     changed = Signal(str)
+    turnsChanged = Signal(
+        object
+    )  # Girar (dict; o Signal(dict) do Qt não aceita chaves numéricas): {página: graus} das páginas giradas nas miniaturas
 
     def __init__(self, mode='select', hint='', parent=None, marks_removal=False):
         super().__init__(parent)
         self.mode = mode
+        self.turns = {}  # Girar: página -> giro em graus (só as giradas)
+        self.part_of = {}  # Dividir: página -> número da parte (sem entrada: a página fica de fora)
         self.marks_removal = marks_removal  # Remover páginas: as escolhidas ganham o selo vermelho
         self._marked = set()
         self.path = None
@@ -115,6 +136,10 @@ class PagePicker(QWidget):
         self.buttons = {}
         if mode == 'select':
             entries = (('all', 'Todas'), ('none', 'Nenhuma'), ('odd', 'Ímpares'), ('even', 'Pares'))
+        elif mode == 'rotate':
+            entries = (('turn_left', '↺'), ('turn_right', '↻'), ('all', 'Todas'), ('reset', 'Restaurar'))
+        elif mode == 'split':
+            entries = (('each', 'Uma por página'), ('reset', 'Sem cortes'))
         else:
             entries = (('left', '←'), ('right', '→'), ('reverse', 'Inverter'), ('reset', 'Restaurar'))
         for key, text in entries:
@@ -128,6 +153,14 @@ class PagePicker(QWidget):
             self.buttons['right'].setAccessibleName('Mover as páginas escolhidas para a frente')
             self.buttons['left'].setToolTip('Mover para trás')
             self.buttons['right'].setToolTip('Mover para a frente')
+        if mode == 'rotate':
+            for key, text in (('turn_left', 'Girar para a esquerda'), ('turn_right', 'Girar para a direita')):
+                self.buttons[key].setToolTip(f'{text} as páginas escolhidas (nenhuma escolhida: todas)')
+                self.buttons[key].setAccessibleName(text)
+            self.buttons['reset'].setToolTip('Desfazer os giros das miniaturas')
+        if mode == 'split':
+            self.buttons['each'].setToolTip('Cada página vira um arquivo')
+            self.buttons['reset'].setToolTip('Tirar os cortes: o PDF inteiro numa parte só')
         self.smaller_button = QPushButton('')
         self.bigger_button = QPushButton('')
         for button, name, text, step in (
@@ -165,6 +198,14 @@ class PagePicker(QWidget):
         if mode == 'select':
             self.grid.setSelectionMode(QAbstractItemView.MultiSelection)
             self.grid.setMovement(QListView.Static)
+        elif mode == 'rotate':
+            self.grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
+            self.grid.setMovement(QListView.Static)
+            self.grid.itemDoubleClicked.connect(lambda item: self.turn([item.data(PAGE_ROLE)], 90))
+        elif mode == 'split':
+            self.grid.setSelectionMode(QAbstractItemView.NoSelection)
+            self.grid.setMovement(QListView.Static)
+            self.grid.itemClicked.connect(lambda item: self.toggle_cut(item.data(PAGE_ROLE)))
         else:
             self.grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
             self.grid.setDragDropMode(QAbstractItemView.InternalMove)
@@ -193,6 +234,10 @@ class PagePicker(QWidget):
     def _default_hint(self):
         if self.mode == 'order':
             return 'Arraste as páginas para mudar a ordem (Delete tira a página).'
+        if self.mode == 'rotate':
+            return 'Escolha as páginas e gire com ↺ ↻ (sem escolher nenhuma, gira todas; duplo clique gira uma).'
+        if self.mode == 'split':
+            return 'Clique na página onde começa cada parte: cada cor vira um arquivo.'
         return 'Clique nas páginas para escolher (Ctrl+A marca todas).'
 
     # ---- tamanho das miniaturas ----------------------------------------------------------
@@ -244,6 +289,7 @@ class PagePicker(QWidget):
         self.path, self.total = str(path), int(total)
         self.images = {}
         self._marked = set()
+        self.turns, self.part_of = {}, {}  # quem usa a tela põe de novo, a partir das opções
         self.show_message('')
         if self.level > self.max_level():  # PDF grande depois de um pequeno com miniaturas grandes
             self.level = self.max_level()
@@ -269,6 +315,7 @@ class PagePicker(QWidget):
         self.loader.cancel()
         self.path, self.total, self.images = None, 0, {}
         self._marked = set()
+        self.turns, self.part_of = {}, {}
         self._syncing = True
         try:
             self.grid.clear()
@@ -285,7 +332,7 @@ class PagePicker(QWidget):
     def _make_item(self, index):
         item = QListWidgetItem()
         item.setData(PAGE_ROLE, index)
-        item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in self._marked, self.thumb)))
+        item.setIcon(self._icon(index))
         item.setToolTip(f'Página {index + 1}')
         item.setSizeHint(self.thumb + CELL_EXTRA)
         flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
@@ -306,15 +353,35 @@ class PagePicker(QWidget):
         if path != self.path:
             return
         self.images[index] = QImage(image)
-        icon = QIcon(_badge(self.images[index], index + 1, index in self._marked, self.thumb))
+        icon = self._icon(index)
         for item in self._by_page.get(index, ()):
             item.setIcon(icon)
+
+    def _icon(self, index, marked=None):
+        """A miniatura da página como ela vai ficar: marcada para sair, girada ou na cor da parte."""
+        marked = self._marked if marked is None else marked
+        part = self.part_of.get(index)
+        pill = None
+        if self.mode == 'split':
+            pill = PART_COLORS[part % len(PART_COLORS)] if part is not None else COLORS['faint']
+        starts = self.mode == 'split' and part is not None and index > 0 and self.part_of.get(index - 1) != part
+        return QIcon(
+            _badge(
+                self.images.get(index),
+                index + 1,
+                index in marked,
+                self.thumb,
+                turn=self.turns.get(index, 0),
+                pill=pill,
+                starts_part=starts,
+            )
+        )
 
     def repaint_badges(self, *_args):
         """O tema (ou o tamanho) mudou: as miniaturas e os números são redesenhados."""
         for item in self.items():
             index = item.data(PAGE_ROLE)
-            item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in self._marked, self.thumb)))
+            item.setIcon(self._icon(index))
             item.setSizeHint(self.thumb + CELL_EXTRA)
 
     # ---- escolha -------------------------------------------------------------------------
@@ -327,6 +394,8 @@ class PagePicker(QWidget):
     def text(self):
         if self.mode == 'order':
             return format_page_ranges(self.order(), keep_order=True)
+        if self.mode == 'split':
+            return ', '.join(format_page_ranges(pages) for pages in self.parts())
         return format_page_ranges(self.selected_pages())
 
     def _emit(self):
@@ -346,13 +415,20 @@ class PagePicker(QWidget):
         for item in self.items():
             index = item.data(PAGE_ROLE)
             if (index in marked) != (index in self._marked):
-                item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in marked, self.thumb)))
+                item.setIcon(self._icon(index, marked))
         self._marked = marked
 
     def set_from_text(self, text):
         """O usuário digitou no campo: marca (ou reordena) as miniaturas, se o texto for válido. True se aplicou."""
-        if not self.total or self.total > MAX_PAGES:
+        if not self.total or self.total > MAX_PAGES or self.mode == 'rotate':
             return False
+        if self.mode == 'split':
+            try:
+                groups = parse_page_groups(text, self.total)
+            except PageRangeError:
+                return False
+            self.show_groups(groups)
+            return True
         try:
             pages = parse_page_ranges(text, self.total, allow_duplicates=self.mode == 'order') if text.strip() else []
         except PageRangeError:
@@ -378,6 +454,17 @@ class PagePicker(QWidget):
         """Botões da barra: Todas, Nenhuma, Ímpares, Pares (escolha) ou ←, →, Inverter, Restaurar (ordem)."""
         if not self.total:
             return
+        if self.mode == 'rotate' and action in ('turn_left', 'turn_right', 'reset'):
+            if action == 'reset':
+                self.set_turns({})
+                self.turnsChanged.emit({})
+            else:
+                self.turn(self.selected_pages() or range(self.total), -90 if action == 'turn_left' else 90)
+            return
+        if self.mode == 'split' and action in ('each', 'reset'):
+            self._set_parts([[index] for index in range(self.total)] if action == 'each' else [range(self.total)])
+            self._emit()
+            return
         self._syncing = True
         try:
             if action in ('all', 'none', 'odd', 'even'):
@@ -398,6 +485,63 @@ class PagePicker(QWidget):
             self._syncing = False
         if self.marks_removal:
             self._update_marks()
+        self._emit()
+
+    # ---- Girar ---------------------------------------------------------------------------
+    def turn(self, pages, degrees):
+        """Gira estas páginas (soma ao giro que já tinham) e avisa a tela."""
+        for index in pages:
+            angle = (self.turns.get(index, 0) + degrees) % 360
+            if angle:
+                self.turns[index] = angle
+            else:
+                self.turns.pop(index, None)
+        self._repaint(pages)
+        self.turnsChanged.emit(dict(self.turns))
+
+    def set_turns(self, turns):
+        """Os giros vindos das opções (sem avisar de volta)."""
+        old = set(self.turns) | set(turns)
+        self.turns = {index: angle % 360 for index, angle in turns.items() if angle % 360}
+        self._repaint(old)
+
+    def _repaint(self, pages):
+        for index in pages:
+            for item in self._by_page.get(index, ()):
+                item.setIcon(self._icon(index))
+
+    # ---- Dividir -------------------------------------------------------------------------
+    def parts(self):
+        """As páginas de cada parte, na ordem das partes."""
+        grouped = {}
+        for index in range(self.total):
+            if index in self.part_of:
+                grouped.setdefault(self.part_of[index], []).append(index)
+        return [grouped[key] for key in sorted(grouped)]
+
+    def show_groups(self, groups):
+        """Mostra as partes (listas de páginas) nas cores, sem avisar a tela: vindas do campo ou das opções."""
+        self._set_parts(groups)
+
+    def _set_parts(self, groups):
+        self.part_of = {}
+        for number, pages in enumerate(groups):
+            for index in pages:
+                self.part_of.setdefault(index, number)
+        self._repaint(range(self.total))  # a cor e a barra de começo de parte dependem das vizinhas
+
+    def starts(self):
+        """As páginas onde uma parte começa (fora a primeira)."""
+        return [index for index in range(1, self.total) if self.part_of.get(index) != self.part_of.get(index - 1)]
+
+    def toggle_cut(self, index):
+        """Clique numa página: uma parte nova começa nela (ou, se já começava, junta com a anterior)."""
+        if not self.total or index <= 0:
+            return
+        cuts = set(self.starts()) if len(self.part_of) == self.total else set()
+        cuts ^= {index}
+        bounds = [0, *sorted(cuts), self.total]
+        self._set_parts([range(start, end) for start, end in zip(bounds, bounds[1:])])
         self._emit()
 
     def _rebuild(self, order, selected=()):

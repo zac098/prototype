@@ -21,6 +21,9 @@ Em Remover, Extrair e Organizar páginas, as páginas aparecem como **miniaturas
 Organizar) preenche o campo de páginas, e digitar no campo marca as miniaturas. Elas têm quatro tamanhos (lupas na barra
 ou Ctrl + roda do mouse sobre elas). Em Cortar margens e Tarjar dados, a página aparece grande para escolher o corte ou
 desenhar as áreas com o mouse, e amplia pelo zoom (`rdf/qt/zoom.py`): Ctrl + roda do mouse amplia onde está o ponteiro.
+Marca d'água e Números de página mostram a página já carimbada, ao vivo, pelo mesmo código que grava o PDF
+(`rdf/qt/live_preview.py`); nos números, um clique sobre a página escolhe a posição. Em Girar, as miniaturas aparecem
+giradas (cada página pode ter o seu giro); em Dividir, um clique na página começa uma parte nova, com uma cor por parte.
 
 ### Interface
 

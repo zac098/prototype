@@ -37,11 +37,13 @@ from PySide6.QtWidgets import (
 from rdf.core import config, settings
 from rdf.core.fitz_lock import FITZ_LOCK
 from rdf.pdftools import jobs, ops, sources
+from rdf.pdftools.pages import PageRangeError, format_page_ranges, parse_page_ranges
 from rdf.qt import icons
 from rdf.qt.area_picker import AreaPicker, page_sizes
 from rdf.qt.busy import Responsive
 from rdf.qt.crop_picker import CropPicker, first_page_size_mm
 from rdf.qt.layouts import FlowLayout
+from rdf.qt.live_preview import LivePreview
 from rdf.qt.page_picker import PagePicker
 from rdf.qt.thumbnails import ThumbnailLoader
 from rdf.qt.widgets import BackButton, DropIcon, SmoothScrollArea, SpinBox, ToolTile
@@ -193,6 +195,8 @@ class ToolPage(QWidget):
         self._syncing_crop = False
         self.areas = None  # Tarjar dados: as áreas desenhadas com o mouse
         self._areas_source = None
+        self.live = None  # Marca d'água e Números de página: a página com o carimbo, ao vivo
+        self.mixed_turns = None  # Girar: giros diferentes por página, escolhidos nas miniaturas
         self.preview_path = None
         self._preview_image = None  # a imagem da prévia na resolução em que veio (para crescer sem desenhar de novo)
         self.preview_loader = ThumbnailLoader(self)
@@ -378,7 +382,7 @@ class ToolPage(QWidget):
         remove_key = QShortcut(QKeySequence(Qt.Key_Delete), self.tree, activated=self.remove_selected)
         remove_key.setContext(Qt.WidgetShortcut)
         # Miniaturas, corte e tarja ocupam o lugar da prévia: a lista dos arquivos fica baixa, com linhas inteiras.
-        self.compact_tree = bool(tool.page_picker or tool.crop_picker or tool.area_picker)
+        self.compact_tree = bool(tool.page_picker or tool.crop_picker or tool.area_picker or tool.live_preview)
         if tool.page_picker:
             # Uma página por miniatura ocupa o lugar da prévia: a lista do arquivo fica baixa, as páginas embaixo.
             column = QVBoxLayout()
@@ -404,6 +408,15 @@ class ToolPage(QWidget):
             self.areas = AreaPicker()
             column.addWidget(self.areas, 1)
             body.addLayout(column, 1)
+        elif tool.live_preview:
+            # A página grande com a marca d'água (ou o número) como vai sair, no lugar da prévia pequena.
+            column = QVBoxLayout()
+            column.setSpacing(10)
+            column.addWidget(self.tree)
+            self.live = LivePreview(tool.live_preview)
+            self.live.positionChosen.connect(self._on_position_chosen)
+            column.addWidget(self.live, 1)
+            body.addLayout(column, 1)
         else:
             body.addWidget(self.tree, 1)
 
@@ -424,11 +437,16 @@ class ToolPage(QWidget):
         side.addWidget(self.preview_caption)
         side.addStretch(1)
         body.addWidget(self.preview_side, 0, Qt.AlignTop)
-        if self.picker is not None or self.crop is not None or self.areas is not None:
+        if self.has_big_page:
             self.preview_side.hide()  # as miniaturas (ou a página do corte) já mostram as páginas
         layout.addLayout(body, 1)
         self.fit_compact_tree()
         return page
+
+    @property
+    def has_big_page(self):
+        """Miniaturas, corte, tarja ou prévia ao vivo: a tela já mostra as páginas, sem a prévia pequena."""
+        return any(part is not None for part in (self.picker, self.crop, self.areas, self.live))
 
     def fit_compact_tree(self):
         """A lista baixa mostra linhas inteiras: uma (ferramenta de um arquivo só, ou um arquivo na lista) ou duas.
@@ -507,6 +525,7 @@ class ToolPage(QWidget):
             self.getters[option.key] = getter
             self.option_frames[option.key] = (frame, option)
             signal.connect(lambda *_: self.update_visibility())
+            signal.connect(lambda *_: self._on_option_changed())
         form.addStretch(1)
         scroll.setWidget(content)
         layout.addWidget(scroll, 1)
@@ -606,7 +625,8 @@ class ToolPage(QWidget):
         current = {key: getter() for key, getter in self.getters.items()}
         for frame, option in self.option_frames.values():
             frame.setVisible(jobs.option_visible(option, current))
-        if self.picker is not None and self.tool.page_picker[1] in self.option_frames:
+        mode = self.tool.page_picker[0] if self.tool.page_picker else ''
+        if self.picker is not None and mode in ('select', 'order') and self.tool.page_picker[1] in self.option_frames:
             _frame, option = self.option_frames[self.tool.page_picker[1]]
             self.picker.setVisible(jobs.option_visible(option, current))
 
@@ -620,6 +640,7 @@ class ToolPage(QWidget):
         if field is None:
             return
         self.picker.changed.connect(self._on_picker_changed)
+        self.picker.turnsChanged.connect(self._on_turns_changed)
         field.textChanged.connect(self._on_page_field_changed)
 
     def _on_picker_changed(self, text):
@@ -627,12 +648,59 @@ class ToolPage(QWidget):
         self._syncing_pages = True
         try:
             field.setText(text)
+            if self.tool.page_picker[0] == 'split':  # clicou nas miniaturas: a divisão passa a ser por intervalos
+                self.widgets['mode'].setCurrentText('Por intervalos')
         finally:
             self._syncing_pages = False
 
     def _on_page_field_changed(self, text):
         if not self._syncing_pages:
             self.picker.set_from_text(text)
+
+    # ---- Girar e Dividir pelas miniaturas ------------------------------------------------
+    ANGLE_LABELS = {90: '90° para a direita', 180: '180°', 270: '90° para a esquerda'}
+
+    def _sync_picker_from_options(self):
+        """As miniaturas mostram o que as opções vão fazer: as páginas que vão girar já giradas, e as partes da
+        divisão nas cores (por intervalos, a cada N páginas ou uma por arquivo)."""
+        if self.picker is None or not self.picker.total or self._syncing_pages:
+            return
+        mode, values, total = self.tool.page_picker[0], self.current_values(), self.picker.total
+        if mode == 'rotate':
+            self.mixed_turns = None
+            degrees = ops.ROTATIONS.get(values['angle'], 90)
+            if values['scope'] == 'Só algumas páginas':
+                try:
+                    pages = parse_page_ranges(values['pages'], total) if values['pages'].strip() else []
+                except PageRangeError:
+                    return  # ainda digitando
+            else:
+                pages = range(total)
+            self.picker.set_turns(dict.fromkeys(pages, degrees))
+        elif mode == 'split':
+            if values['mode'] == 'Por intervalos':
+                self.picker.set_from_text(values['ranges'])
+            elif values['mode'] == 'A cada N páginas':
+                step = max(1, int(values['every'] or 1))
+                self.picker.show_groups([range(start, min(start + step, total)) for start in range(0, total, step)])
+            else:
+                self.picker.show_groups([[index] for index in range(total)])
+
+    def _on_turns_changed(self, turns):
+        """Girou nas miniaturas: as opções passam a dizer o mesmo. Giros diferentes entre as páginas não cabem nas
+        opções (um ângulo só): esses vão direto para a operação (extra_values)."""
+        angles = set(turns.values())
+        self.mixed_turns = dict(turns) if len(angles) > 1 else None
+        self._syncing_pages = True
+        try:
+            if len(angles) == 1:
+                self.widgets['angle'].setCurrentText(self.ANGLE_LABELS[angles.pop()])
+            whole = len(turns) == self.picker.total and not self.mixed_turns
+            self.widgets['scope'].setCurrentText('Todas as páginas' if whole else 'Só algumas páginas')
+            self.widgets['pages'].setText('' if whole else format_page_ranges(sorted(turns)))
+        finally:
+            self._syncing_pages = False
+        self.picker.show_message('Giros diferentes por página, escolhidos nas miniaturas.' if self.mixed_turns else '')
 
     # ---- corte com o mouse (Cortar margens) ---------------------------------------------
     CROP_KEYS = ('top', 'bottom', 'left', 'right')
@@ -707,9 +775,43 @@ class ToolPage(QWidget):
             except Exception as exc:  # arquivo sumiu ou danificado: a ferramenta avisa ao rodar
                 self.areas.clear(f'Prévia indisponível: {exc}')
 
+    # ---- prévia ao vivo (Marca d'água, Números de página) --------------------------------
+    def current_values(self):
+        return {key: getter() for key, getter in self.getters.items()}
+
+    def _on_option_changed(self):
+        if self.live is not None:
+            self.live.set_values(self.current_values())
+        if self.picker is not None and self.tool.page_picker[0] in ('rotate', 'split'):
+            self._sync_picker_from_options()
+
+    def _on_position_chosen(self, position):
+        """Clique num ponto da prévia: a posição vai para o campo (que redesenha a prévia)."""
+        widget = self.widgets.get('position')
+        if widget is not None:
+            widget.setCurrentText(position)
+
+    def refresh_live(self, path=None):
+        """Mostra na prévia ao vivo o arquivo escolhido na lista (ou o primeiro)."""
+        if self.live is None:
+            return
+        if not self.files:
+            self.live.clear()
+            return
+        path = path if path in self.files else self.files[0]
+        pdf = self.cache.pdf_for(path)
+        details = self.info.get(path, {})
+        if details.get('locked'):
+            self.live.clear('PDF protegido por senha: use "Desbloquear PDF" antes.')
+        elif pdf is None or not details.get('pages'):
+            self.live.clear('A prévia aparece depois de processar (documento do Office).')
+        else:
+            self.live.load(pdf, self.current_values())
+
     def refresh_picker(self):
         self.refresh_crop()
         self.refresh_areas()
+        self.refresh_live()
         if self.picker is None:
             return
         if not self.files:
@@ -728,7 +830,10 @@ class ToolPage(QWidget):
             self.picker.clear('As miniaturas aparecem depois de processar (documento do Office).')
         else:
             self.picker.load(pdf, details['pages'])
-            self.picker.set_from_text(self.widgets[self.tool.page_picker[1]].text())
+            if self.tool.page_picker[0] in ('rotate', 'split'):
+                self._sync_picker_from_options()
+            else:
+                self.picker.set_from_text(self.widgets[self.tool.page_picker[1]].text())
 
     # ---- arquivos ------------------------------------------------------------------------
     @property
@@ -889,6 +994,8 @@ class ToolPage(QWidget):
             self.refresh_crop(selected[0])
         elif selected and self.areas is not None:
             self.refresh_areas(selected[0])
+        elif selected and self.live is not None:
+            self.refresh_live(selected[0])
         elif selected and self.picker is None:
             self.show_preview(selected[0])
 
@@ -1102,9 +1209,12 @@ class ToolPage(QWidget):
         self.start_worker(job_list, values)
 
     def extra_values(self, values):
-        """Valores que vão para a operação além das opções: as áreas desenhadas na tarja."""
+        """Valores que vão para a operação além das opções: as áreas desenhadas na tarja e os giros diferentes por
+        página escolhidos nas miniaturas."""
         if self.areas is not None:
             return {**values, 'areas': self.areas.areas()}
+        if self.mixed_turns:
+            return {**values, 'turns': dict(self.mixed_turns)}
         return values
 
     def on_run_clicked(self):
@@ -1224,6 +1334,8 @@ class ToolPage(QWidget):
             self.crop.loader.cancel()
         if self.areas is not None:
             self.areas.loader.cancel()
+        if self.live is not None:
+            self.live.clear()
         self.cache.clear()
 
     @staticmethod
@@ -1245,9 +1357,7 @@ class ToolPage(QWidget):
             self.narrow = narrow
             self.back_button.set_compact(narrow)
             # As miniaturas e a página do corte já mostram as páginas: a prévia pequena nunca volta nelas.
-            self.preview_side.setVisible(
-                not narrow and self.picker is None and self.crop is None and self.areas is None
-            )
+            self.preview_side.setVisible(not narrow and not self.has_big_page)
             self.fit_preview()
             self.arrange_bar(narrow)
             self.options_card.setFixedWidth(OPTIONS_NARROW if narrow else OPTIONS_WIDTH)
