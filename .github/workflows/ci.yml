@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  # Manual (Actions > CI > Run workflow): refaz os testes numa branch quando uma execução fica presa na fila.
+  workflow_dispatch:
 
 jobs:
   test:
