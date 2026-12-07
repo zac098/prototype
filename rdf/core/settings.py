@@ -28,7 +28,9 @@ DEFAULTS = {
     'window_geometry': '',  # tamanho e posição da janela (base64 do Qt)
     'last_version': '',  # a versão que abriu por último: depois de atualizar, a tela inicial mostra as novidades
     'last_folder': '',  # a última pasta usada nas janelas de escolher arquivos (só na memória: ver TRANSIENT)
+    'thumb_size': 0,  # tamanho das miniaturas das páginas (Remover, Extrair, Organizar): 0 = o menor
 }
+THUMB_SIZES = 4  # quantos tamanhos de miniatura existem (rdf.qt.page_picker.THUMB_SIZES)
 # Só na memória, nunca no arquivo: o nome de uma pasta pode ter o nome ou a matrícula de alguém.
 TRANSIENT = frozenset({'last_folder'})
 
@@ -52,6 +54,8 @@ def _clean(key, value):
         return _valid_ids(value)
     if key == 'recent':
         return _valid_ids(value, MAX_RECENT)
+    if key == 'thumb_size':
+        return value if type(value) is int and 0 <= value < THUMB_SIZES else None  # bool não vale (True == 1)
     if isinstance(default, bool):
         return value if isinstance(value, bool) else None
     if isinstance(default, str):

@@ -6,10 +6,11 @@ Dois jeitos de usar:
 - "order" (Organizar páginas): arrastar as miniaturas (ou usar os botões ← →) muda a ordem; Delete tira a página.
   O campo recebe a nova ordem ("3, 1-2, 4-6").
 
-As miniaturas são desenhadas em segundo plano (rdf.qt.thumbnails), com o número da página por cima.
+As miniaturas são desenhadas em segundo plano (rdf.qt.thumbnails), com o número da página por cima. Elas têm quatro
+tamanhos (as lupas na barra, ou Ctrl + roda do mouse sobre elas), e o escolhido fica guardado nas preferências.
 """
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -23,45 +24,56 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from rdf.core import settings
 from rdf.pdftools.pages import PageRangeError, format_page_ranges, parse_page_ranges
-from rdf.qt import theme
+from rdf.qt import icons, theme
+from rdf.qt.layouts import ResponsiveRow, flow_widget
 from rdf.qt.theme import COLORS, FONT_FAMILY
 from rdf.qt.thumbnails import ThumbnailLoader
 
-THUMB = QSize(104, 140)  # cabe uma página A4 em pé; deitada fica mais baixa, centrada
-CELL = QSize(124, 164)
+# Cada tamanho cabe uma página A4 em pé; deitada fica mais baixa, centrada. O primeiro é o de sempre.
+THUMB_SIZES = (QSize(104, 140), QSize(148, 200), QSize(204, 276), QSize(290, 392))
+THUMB = THUMB_SIZES[0]
+CELL_EXTRA = QSize(20, 24)  # a célula da grade: a miniatura e a folga em volta (seleção, espaço entre elas)
+CELL = THUMB + CELL_EXTRA
 MAX_PAGES = 2000  # acima disso a grade fica pesada demais: o campo de texto continua valendo
+BIG_DOCUMENT = 400  # acima disso, só os dois tamanhos menores (miniaturas grandes de tantas páginas pesam na memória)
+RENDER_MIN = QSize(THUMB.width() * 2, THUMB.height() * 2)  # o tamanho menor é desenhado em dobro (nítido com escala)
 PAGE_ROLE = Qt.UserRole
 
+if len(THUMB_SIZES) != settings.THUMB_SIZES:  # pragma: no cover - aviso para quem mudar um e esquecer o outro
+    raise RuntimeError('settings.THUMB_SIZES precisa ser igual ao número de tamanhos de miniatura')
 
-def _badge(image, number, removed=False):
+
+def _badge(image, number, removed=False, size=THUMB):
     """A miniatura num quadro do tamanho certo, com o número da página num selo embaixo."""
-    canvas = QPixmap(THUMB.width(), THUMB.height())
+    canvas = QPixmap(size.width(), size.height())
     canvas.fill(Qt.transparent)
     painter = QPainter(canvas)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.setRenderHint(QPainter.SmoothPixmapTransform)
     if image is not None and not image.isNull():
-        scaled = image.scaled(THUMB.width() - 4, THUMB.height() - 4, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        x = (THUMB.width() - scaled.width()) / 2
-        y = (THUMB.height() - scaled.height()) / 2
+        scaled = image.scaled(size.width() - 4, size.height() - 4, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        x = (size.width() - scaled.width()) / 2
+        y = (size.height() - scaled.height()) / 2
         painter.setPen(QPen(QColor(COLORS['line_strong']), 1))
         painter.drawRect(QRectF(x - 0.5, y - 0.5, scaled.width() + 1, scaled.height() + 1))
         painter.drawImage(int(x), int(y), scaled)
     else:  # ainda desenhando
         painter.setPen(QPen(QColor(COLORS['line_strong']), 1, Qt.DashLine))
         painter.setBrush(QColor(COLORS['surface']))
-        painter.drawRoundedRect(QRectF(8, 4, THUMB.width() - 16, THUMB.height() - 8), 4, 4)
+        painter.drawRoundedRect(QRectF(8, 4, size.width() - 16, size.height() - 8), 4, 4)
     label = str(number)
     font = QFont(FONT_FAMILY)
     font.setBold(True)
-    font.setPixelSize(12)
+    font.setPixelSize(12 if size.width() < 200 else 14)
     painter.setFont(font)
     width = painter.fontMetrics().horizontalAdvance(label) + 14
-    pill = QRectF((THUMB.width() - width) / 2, THUMB.height() - 24, width, 20)
+    pill_height = painter.fontMetrics().height() + 4
+    pill = QRectF((size.width() - width) / 2, size.height() - pill_height - 4, width, pill_height)
     painter.setPen(Qt.NoPen)
     painter.setBrush(QColor(COLORS['danger'] if removed else COLORS['ink']))
-    painter.drawRoundedRect(pill, 10, 10)
+    painter.drawRoundedRect(pill, pill_height / 2, pill_height / 2)
     painter.setPen(QColor(COLORS['surface']))
     painter.drawText(pill, Qt.AlignCenter, label)
     painter.end()
@@ -92,15 +104,14 @@ class PagePicker(QWidget):
         self.total = 0
         self.images = {}  # página -> QImage já desenhada
         self._syncing = False
+        self.level = settings.current().get('thumb_size')  # tamanho das miniaturas (índice de THUMB_SIZES)
+        self.rendered = QSize(RENDER_MIN)  # tamanho com que as miniaturas estão sendo desenhadas
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        head = QHBoxLayout()
-        head.setSpacing(6)
         self.caption = QLabel(hint or self._default_hint())
         self.caption.setObjectName('hint')
         self.caption.setWordWrap(True)
-        head.addWidget(self.caption, 1)
         self.buttons = {}
         if mode == 'select':
             entries = (('all', 'Todas'), ('none', 'Nenhuma'), ('odd', 'Ímpares'), ('even', 'Pares'))
@@ -110,14 +121,35 @@ class PagePicker(QWidget):
             button = QPushButton(text)
             button.setProperty('size', 'small')
             button.clicked.connect(lambda _checked=False, value=key: self.act(value))
-            head.addWidget(button)
+            button.setMinimumWidth(button.sizeHint().width())  # nunca menor que o texto
             self.buttons[key] = button
         if mode == 'order':
             self.buttons['left'].setAccessibleName('Mover as páginas escolhidas para trás')
             self.buttons['right'].setAccessibleName('Mover as páginas escolhidas para a frente')
             self.buttons['left'].setToolTip('Mover para trás')
             self.buttons['right'].setToolTip('Mover para a frente')
-        layout.addLayout(head)
+        self.smaller_button = QPushButton('')
+        self.bigger_button = QPushButton('')
+        for button, name, text, step in (
+            (self.smaller_button, 'zoom-out', 'Miniaturas menores', -1),
+            (self.bigger_button, 'zoom-in', 'Miniaturas maiores', 1),
+        ):
+            button.setProperty('size', 'small')
+            icons.set_themed_icon(button, name, 'ink', 16)
+            button.setToolTip(f'{text} (Ctrl + roda do mouse sobre as páginas)')
+            button.setAccessibleName(text)
+            button.clicked.connect(lambda _checked=False, value=step: self.set_level(self.level + value))
+        sizes = QWidget()
+        sizes_row = QHBoxLayout(sizes)
+        sizes_row.setContentsMargins(0, 0, 0, 0)
+        sizes_row.setSpacing(4)
+        sizes_row.addWidget(self.smaller_button)
+        sizes_row.addWidget(self.bigger_button)
+        # Os botões quebram de linha quando não cabem, e a dica sobe para a própria linha quando não sobra espaço para
+        # ela ao lado (numa janela estreita, ela virava uma coluna de uma palavra por linha).
+        self.controls = flow_widget([*self.buttons.values(), sizes], spacing=6)
+        self.head = ResponsiveRow(self.caption, self.controls, lead_min=240)
+        layout.addWidget(self.head)
 
         self.grid = _Grid()
         self.grid.setObjectName('thumbs')
@@ -126,8 +158,8 @@ class PagePicker(QWidget):
         self.grid.setFlow(QListView.LeftToRight)
         self.grid.setWrapping(True)
         self.grid.setResizeMode(QListView.Adjust)
-        self.grid.setIconSize(THUMB)
-        self.grid.setGridSize(CELL)
+        self.grid.setIconSize(self.thumb)
+        self.grid.setGridSize(self.thumb + CELL_EXTRA)
         self.grid.setUniformItemSizes(True)
         self.grid.setSpacing(4)
         if mode == 'select':
@@ -144,6 +176,7 @@ class PagePicker(QWidget):
         select_all = QShortcut(QKeySequence.SelectAll, self.grid, activated=lambda: self.act('all'))
         select_all.setContext(Qt.WidgetShortcut)
         self.grid.itemSelectionChanged.connect(self._on_selection)
+        self.grid.viewport().installEventFilter(self)  # Ctrl + roda do mouse muda o tamanho das miniaturas
         layout.addWidget(self.grid, 1)
         self.message = QLabel('')
         self.message.setObjectName('hint')
@@ -155,11 +188,55 @@ class PagePicker(QWidget):
         self.loader.ready.connect(self._on_image)
         theme.manager().changed.connect(self.repaint_badges)
         self.loader.failed.connect(lambda _path, reason: self.show_message(f'Miniaturas indisponíveis: {reason}'))
+        self._update_size_buttons()
 
     def _default_hint(self):
         if self.mode == 'order':
             return 'Arraste as páginas para mudar a ordem (Delete tira a página).'
         return 'Clique nas páginas para escolher (Ctrl+A marca todas).'
+
+    # ---- tamanho das miniaturas ----------------------------------------------------------
+    @property
+    def thumb(self):
+        return THUMB_SIZES[self.level]
+
+    def max_level(self):
+        """PDF muito grande: só os tamanhos menores (cada miniatura grande ocupa memória)."""
+        return 1 if self.total > BIG_DOCUMENT else len(THUMB_SIZES) - 1
+
+    def set_level(self, level):
+        """Muda o tamanho das miniaturas (e guarda a escolha). Redesenha as páginas maiores se precisar."""
+        level = max(0, min(self.max_level(), int(level)))
+        if level == self.level:
+            return
+        self.level = level
+        settings.current().set('thumb_size', level)
+        self.grid.setIconSize(self.thumb)
+        self.grid.setGridSize(self.thumb + CELL_EXTRA)
+        self.repaint_badges()
+        self._update_size_buttons()
+        wanted = self._render_size()
+        if self.path and self.total and wanted.width() > self.rendered.width():
+            self.rendered = wanted
+            self.loader.request(self.path, range(self.total), wanted.width(), wanted.height())
+
+    def _render_size(self):
+        """Tamanho em que desenhar as miniaturas: nítido na escala da tela, nunca menor que o dobro do menor."""
+        ratio = max(1.0, self.devicePixelRatioF())
+        size = QSize(round(self.thumb.width() * ratio), round(self.thumb.height() * ratio))
+        return size.expandedTo(RENDER_MIN)
+
+    def _update_size_buttons(self):
+        self.smaller_button.setEnabled(self.level > 0)
+        self.bigger_button.setEnabled(self.level < self.max_level())
+
+    def eventFilter(self, watched, event):
+        if watched is self.grid.viewport() and event.type() == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
+            steps = event.angleDelta().y()
+            if steps:
+                self.set_level(self.level + (1 if steps > 0 else -1))
+            return True
+        return super().eventFilter(watched, event)
 
     # ---- conteúdo ------------------------------------------------------------------------
     def load(self, path, total):
@@ -168,6 +245,11 @@ class PagePicker(QWidget):
         self.images = {}
         self._marked = set()
         self.show_message('')
+        if self.level > self.max_level():  # PDF grande depois de um pequeno com miniaturas grandes
+            self.level = self.max_level()
+            self.grid.setIconSize(self.thumb)
+            self.grid.setGridSize(self.thumb + CELL_EXTRA)
+        self._update_size_buttons()
         self._syncing = True
         try:
             self.grid.clear()
@@ -180,7 +262,8 @@ class PagePicker(QWidget):
         finally:
             self._syncing = False
         self._reindex()
-        self.loader.request(self.path, range(self.total), THUMB.width() * 2, THUMB.height() * 2)
+        self.rendered = self._render_size()
+        self.loader.request(self.path, range(self.total), self.rendered.width(), self.rendered.height())
 
     def clear(self, message=''):
         self.loader.cancel()
@@ -193,6 +276,7 @@ class PagePicker(QWidget):
             self._syncing = False
         self._by_page = {}
         self.show_message(message)
+        self._update_size_buttons()
 
     def show_message(self, text):
         self.message.setText(text)
@@ -201,9 +285,9 @@ class PagePicker(QWidget):
     def _make_item(self, index):
         item = QListWidgetItem()
         item.setData(PAGE_ROLE, index)
-        item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in self._marked)))
+        item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in self._marked, self.thumb)))
         item.setToolTip(f'Página {index + 1}')
-        item.setSizeHint(CELL)
+        item.setSizeHint(self.thumb + CELL_EXTRA)
         flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
         if self.mode == 'order':
             flags |= Qt.ItemIsDragEnabled  # sem ItemIsDropEnabled: soltar entre páginas, nunca "dentro" de uma
@@ -222,15 +306,16 @@ class PagePicker(QWidget):
         if path != self.path:
             return
         self.images[index] = QImage(image)
-        icon = QIcon(_badge(self.images[index], index + 1, index in self._marked))
+        icon = QIcon(_badge(self.images[index], index + 1, index in self._marked, self.thumb))
         for item in self._by_page.get(index, ()):
             item.setIcon(icon)
 
     def repaint_badges(self, *_args):
-        """O tema mudou: os números das páginas são redesenhados nas cores novas."""
+        """O tema (ou o tamanho) mudou: as miniaturas e os números são redesenhados."""
         for item in self.items():
             index = item.data(PAGE_ROLE)
-            item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in self._marked)))
+            item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in self._marked, self.thumb)))
+            item.setSizeHint(self.thumb + CELL_EXTRA)
 
     # ---- escolha -------------------------------------------------------------------------
     def selected_pages(self):
@@ -261,7 +346,7 @@ class PagePicker(QWidget):
         for item in self.items():
             index = item.data(PAGE_ROLE)
             if (index in marked) != (index in self._marked):
-                item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in marked)))
+                item.setIcon(QIcon(_badge(self.images.get(index), index + 1, index in marked, self.thumb)))
         self._marked = marked
 
     def set_from_text(self, text):

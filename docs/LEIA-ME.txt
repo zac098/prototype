@@ -1,11 +1,18 @@
 RDF - FERRAMENTAS DE PDF E RENOMEADOR DE FOLHAS - PACOTE PARA AVALIAÇÃO INSTITUCIONAL
-Versão 4.3.0
+Versão 4.4.0
 
 FINALIDADE
 Caixa de ferramentas de PDF que funciona offline (unir, dividir, comprimir, converter, girar, proteger, tarjar dados pessoais e outras), incluindo o renomeador de folhas de ponto, atestados e declarações.
 Ferramenta interna de automacao documental com OCR, classificacao, revisao humana, visualizacao e exportacao de documentos.
 
-ALTERACOES DESTA EDICAO (4.3.0)
+ALTERACOES DESTA EDICAO (4.4.0)
+- Zoom no Cortar margens e no Tarjar dados: botoes - e +, Ctrl + roda do mouse (amplia onde esta o ponteiro) e Ctrl 0 para ver a pagina inteira.
+- Miniaturas das paginas em quatro tamanhos (Remover, Extrair e Organizar); a previa do arquivo cresce com a janela.
+- Renomear folhas: cancelar a analise agora e na hora, e um arquivo que nao e folha de ponto nao prende mais a analise (ate 30 s por arquivo; passou disso, fica como nao identificado para conferir a mao).
+- Correcao: no Tarjar dados, a tecla Delete tirava o arquivo da lista em vez de apagar a area escolhida; no Organizar, Delete nao tirava a pagina.
+- Correcao: em janelas pequenas, botoes uns por cima dos outros (Unir PDF, Imagem para PDF), dicas espremidas, pagina do corte cortada embaixo e textos cortados no renomeador.
+
+ALTERACOES DA EDICAO 4.3.0
 - Cortar margens com o mouse: a pagina aparece grande, com um retangulo que se arrasta pelos cantos e bordas; os campos em mm se preenchem sozinhos.
 - Tarjar dados com o mouse: desenhe areas sobre a pagina para apagar de verdade o que estiver embaixo, inclusive em folhas escaneadas.
 - Correcao: a previa pequena voltava nas telas de miniaturas ao redimensionar a janela.

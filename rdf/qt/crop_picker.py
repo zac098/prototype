@@ -2,22 +2,28 @@
 
 Arrastar os cantos ou as bordas muda o que fica; arrastar o meio move o retângulo inteiro. O que está fora dele (a
 parte cortada) fica escurecido. As medidas vão para os campos da ferramenta, em milímetros, e digitar nos campos move
-o retângulo. A página é desenhada em segundo plano (rdf.qt.thumbnails), como as miniaturas.
+o retângulo. A página é desenhada em segundo plano (rdf.qt.thumbnails), como as miniaturas, e amplia pelo zoom
+(rdf.qt.zoom) para acertar o corte rente a um detalhe: a imagem é redesenhada maior quando o zoom passa da que veio.
 """
+
+import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from rdf.qt import theme
+from rdf.qt.layouts import ResponsiveRow
 from rdf.qt.theme import COLORS
 from rdf.qt.thumbnails import ThumbnailLoader
+from rdf.qt.zoom import ZoomArea, ZoomControls
 
 MM_PER_POINT = 25.4 / 72
 MIN_KEEP_MM = 5.0  # o que sobra da página nunca fica menor que isto (o corte de verdade pede pelo menos 10 pontos)
 HANDLE_RADIUS = 6
 GRAB_DISTANCE = 12  # quão perto (em pixels) do canto ou da borda o mouse pega a alça
 RENDER_WIDTH = 1100
+MAX_RENDER_WIDTH = 2400  # página ampliada: até esta largura (em pixels) a imagem é redesenhada nítida
 CROP_COLOR = '#e5484d'
 EDGES = ('top', 'bottom', 'left', 'right')
 
@@ -30,7 +36,7 @@ class CropCanvas(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMouseTracking(True)
-        self.setMinimumSize(280, 320)
+        self.setMinimumSize(60, 60)  # quem decide o tamanho é a área do zoom (rdf.qt.zoom)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName('Área do corte: arraste os cantos ou as bordas')
@@ -67,6 +73,8 @@ class CropCanvas(QWidget):
         if self.image is None or not self.page_mm[0]:
             return QRectF()
         area = QRectF(self.rect()).adjusted(16, 16, -16, -16)
+        if area.width() <= 0 or area.height() <= 0:
+            return QRectF()
         ratio = self.page_mm[1] / self.page_mm[0]
         width = min(area.width(), area.height() / ratio)
         height = width * ratio
@@ -217,7 +225,8 @@ class CropCanvas(QWidget):
 
 
 class CropPicker(QWidget):
-    """A área do corte com a dica em cima. load(pdf) desenha a primeira página; changed leva as medidas aos campos."""
+    """A área do corte com a dica e o zoom em cima. load(pdf) desenha a primeira página; changed leva as medidas aos
+    campos."""
 
     changed = Signal(int, int, int, int)
 
@@ -232,29 +241,51 @@ class CropPicker(QWidget):
         )
         self.hint.setObjectName('hint')
         self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
         self.canvas = CropCanvas()
         self.canvas.setObjectName('cropCanvas')
         self.canvas.changed.connect(self.changed)
-        layout.addWidget(self.canvas, 1)
+        self.view = ZoomArea(self.canvas)
+        self.zoom_controls = ZoomControls(self.view, shortcut_scope=self)
+        # A dica ao lado do zoom quando cabe; numa janela estreita, ela fica em cima e o zoom embaixo dela.
+        self.top = ResponsiveRow(self.hint, self.zoom_controls, lead_min=240)
+        layout.addWidget(self.top)
+        layout.addWidget(self.view, 1)
         self.path = None
+        self.render_width = RENDER_WIDTH
         self.loader = ThumbnailLoader(self)
         self.loader.ready.connect(self._on_image)
         self.loader.failed.connect(lambda _path, reason: self.canvas.set_message(f'Prévia indisponível: {reason}'))
+        self.view.zoomChanged.connect(lambda _zoom: self.sharpen())
         theme.manager().changed.connect(self.canvas.update)
 
     def load(self, path, width_mm, height_mm):
         self.path, self._size = str(path), (width_mm, height_mm)
         self.canvas.set_message('Carregando a página…')
-        self.loader.request(self.path, [0], RENDER_WIDTH)
+        self.view.fit()  # outro arquivo: começa com a página inteira à vista
+        self.render_width = RENDER_WIDTH
+        self.loader.request(self.path, [0], self.render_width)
 
     def clear(self, message='Adicione um PDF para escolher o corte com o mouse.'):
         self.loader.cancel()
         self.path = None
+        self.view.fit()
         self.canvas.set_message(message)
 
     def set_margins(self, top, bottom, left, right):
         self.canvas.set_margins(top, bottom, left, right)
+
+    def wanted_width(self):
+        """Largura (em pixels de verdade da tela) com que a página aparece agora."""
+        return self.canvas.page_rect().width() * self.devicePixelRatioF()
+
+    def sharpen(self):
+        """Ampliou além da imagem desenhada: pede outra, maior (até MAX_RENDER_WIDTH), para o corte ficar nítido."""
+        if self.path is None or self.canvas.image is None or self.render_width >= MAX_RENDER_WIDTH:
+            return
+        wanted = self.wanted_width()
+        if wanted > self.render_width * 1.05:
+            self.render_width = min(MAX_RENDER_WIDTH, int(math.ceil(wanted / 400) * 400))
+            self.loader.request(self.path, [0], self.render_width)
 
     def _on_image(self, path, _index, image):
         if path == self.path:

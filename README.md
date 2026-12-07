@@ -18,11 +18,15 @@ por texto embutido ou OCR (Tesseract) e renomear os arquivos com revisão humana
 | Segurança | Proteger (AES-256), Desbloquear PDF, Tarjar dados (LGPD: CPF, CNPJ, e-mail, telefone e textos), Metadados do PDF |
 
 Em Remover, Extrair e Organizar páginas, as páginas aparecem como **miniaturas**: clicar nelas (ou arrastar, em
-Organizar) preenche o campo de páginas, e digitar no campo marca as miniaturas.
+Organizar) preenche o campo de páginas, e digitar no campo marca as miniaturas. Elas têm quatro tamanhos (lupas na barra
+ou Ctrl + roda do mouse sobre elas). Em Cortar margens e Tarjar dados, a página aparece grande para escolher o corte ou
+desenhar as áreas com o mouse, e amplia pelo zoom (`rdf/qt/zoom.py`): Ctrl + roda do mouse amplia onde está o ponteiro.
 
 ### Interface
 
 - Tema **claro, escuro ou igual ao Windows** (troca na hora; contraste conferido nos dois temas pelos testes).
+- As telas se ajustam da janela mínima (780 x 520) à tela cheia: botões que não cabem quebram de linha, dicas descem
+  para a própria linha (`rdf/qt/layouts.py`) e a prévia do arquivo cresce com a janela.
 - Ícones vetoriais próprios (`rdf/qt/icons.py`), nítidos em qualquer escala de tela e iguais em qualquer Windows.
 - Tela inicial com **favoritas** (estrela ou Ctrl+D), **usadas recentemente**, filtros por categoria e busca que não
   diferencia acentos. Enter abre o primeiro resultado e as setas andam entre as ferramentas.

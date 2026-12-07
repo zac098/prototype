@@ -1,5 +1,23 @@
 # Histórico de alterações
 
+## 4.4.0 - Zoom na página e telas que se ajustam à janela
+
+### Novidades
+- **Zoom no Cortar margens e no Tarjar dados.** Amplie a página para acertar o corte rente a um detalhe ou marcar um CPF pequeno: botões − e +, ou Ctrl + roda do mouse, que amplia onde está o ponteiro. "Ajustar" (ou Ctrl+0) volta à página inteira. Ampliada, a página rola com a roda do mouse (com Shift, para os lados) ou arrastando com o botão do meio, e é desenhada de novo com mais detalhe para não ficar borrada. Na Tarja, o zoom continua ao trocar de página: em formulários iguais, o campo a tarjar fica no mesmo lugar.
+- **Miniaturas em quatro tamanhos** em Remover, Extrair e Organizar páginas: lupas na barra, ou Ctrl + roda do mouse sobre as páginas. O RDF lembra o tamanho escolhido.
+- **A prévia do arquivo cresce com a janela.** Antes ela ficava sempre pequena, sobrando espaço embaixo.
+
+### Correções
+- **Renomear folhas: cancelar agora é na hora.** Antes, o cancelamento esperava terminar a leitura de cada arquivo em andamento, o que podia levar mais de dois minutos (com a janela presa no cursor de espera ao sair da tela). Agora as leituras em andamento são interrompidas na hora, e esses arquivos continuam pendentes.
+- **Renomear folhas: um arquivo que não é folha de ponto não prende mais a análise.** Ele passava por todas as tentativas de leitura e levava de 2 a 3 minutos. Agora cada arquivo tem até 30 segundos de leitura (as folhas de verdade levam poucos segundos); passou disso, fica como "Não identificado" (leitura: "Tempo esgotado") para conferir à mão. "Verificar selecionados" dá até 2 minutos para um arquivo difícil.
+- Renomear folhas: a leitura (Tesseract) roda com prioridade baixa, então a janela continua respondendo mesmo com todos os núcleos ocupados.
+- **Tarjar dados: a tecla Delete tirava o arquivo da lista** em vez de apagar a área escolhida. E no Organizar páginas o Delete não tirava a página. Agora o Delete age no que está em foco: a área, a página ou, na lista, o arquivo.
+- Numa janela pequena, os botões do Unir PDF e do Imagem para PDF ficavam uns por cima dos outros. Agora eles quebram de linha.
+- Na Tarja e nas miniaturas, a dica ao lado dos botões virava uma coluna estreita, cortada embaixo, e o botão "Limpar áreas" aparecia como "impar área". A dica agora sobe para a própria linha quando não cabe ao lado.
+- Numa janela baixa, a parte de baixo da página do corte e da tarja sumia, junto com as alças do corte. Agora a página encolhe e aparece inteira, e a descrição da ferramenta sai do caminho (continua ao passar o mouse sobre o nome).
+- A lista de arquivos acima da página mostrava a segunda linha cortada ao meio. Agora mostra só linhas inteiras.
+- Renomeador: numa janela média, o título "Arquivos do lote" e o botão "Próximo a revisar" apareciam cortados. Numa janela baixa (da mínima até uns 700 px de altura), a lista vazia mostrava o ícone, os textos e os botões uns por cima dos outros: agora ela mostra o que cabe, sempre com o título e os botões.
+
 ## 4.3.0 - Corte e tarja escolhidos com o mouse
 
 ### Novidades

@@ -1,11 +1,24 @@
-"""Análise de folhas de ponto e documentos com texto embutido e Tesseract."""
+"""Análise de folhas de ponto e documentos com texto embutido e Tesseract.
 
+Cada leitura do Tesseract é um processo à parte. Durante a análise do renomeador (reading_guard), ele roda com
+prioridade baixa (a janela continua leve com todos os núcleos ocupados) e é encerrado na hora quando o usuário
+cancela ou quando o arquivo passa do tempo de leitura: um arquivo que não é folha de ponto, atestado nem declaração
+passava por todas as tentativas de resgate e levava minutos.
+"""
+
+import contextlib
 import logging
+import os
+import subprocess
+import sys
+import threading
+import time
 
 import cv2
 import fitz
 import numpy as np
 import pytesseract
+import pytesseract.pytesseract as _pytesseract
 
 from .classifier import _classification_scores, classify_extra_document
 from .fitz_lock import FITZ_LOCK
@@ -23,8 +36,96 @@ TESSERACT_MISSING_MESSAGE = (
 OCR_TIMEOUT_SECONDS = 90  # um tesseract.exe travado não pode prender a análise (e o fechamento do app) para sempre
 TESSERACT_TIMEOUT_MESSAGE = f'O Tesseract demorou mais de {OCR_TIMEOUT_SECONDS} s em uma leitura e foi interrompido.'
 
+# Tempo de leitura de um arquivo na análise do renomeador. Medido com as 20 folhas de teste, 4 ao mesmo tempo: a mais
+# lenta levou 5 s; um arquivo que não é folha, atestado nem declaração levava de 110 a 160 s (e uns 50 Tesseracts)
+# até desistir. Passou disso, fica como não identificado, para conferir à mão. "Verificar selecionados" tem mais tempo.
+READ_BUDGET_SECONDS = 30
+RECHECK_BUDGET_SECONDS = 120
+TIME_EXCEEDED_METHOD = 'Tempo esgotado'
+POLL_SECONDS = 0.2  # de quanto em quanto tempo a espera pelo Tesseract confere o cancelamento
+
+
+class AnalysisCancelled(Exception):
+    """O usuário cancelou a análise: a leitura em andamento foi interrompida (o arquivo continua pendente)."""
+
+
+class ReadingTimeExceeded(Exception):
+    """O arquivo passou do tempo de leitura (READ_BUDGET_SECONDS)."""
+
+
+_guard = threading.local()
+
+
+@contextlib.contextmanager
+def reading_guard(should_stop=None, budget=READ_BUDGET_SECONDS):
+    """Vale para as leituras do Tesseract feitas nesta thread enquanto durar: should_stop() verdadeiro interrompe a
+    leitura em andamento (AnalysisCancelled), e passar de budget segundos também (ReadingTimeExceeded). Sem guarda
+    (testes, autoteste, chamadas diretas), as leituras não têm limite além de OCR_TIMEOUT_SECONDS."""
+    previous = getattr(_guard, 'state', None)
+    _guard.state = (should_stop, time.monotonic() + budget if budget else None)
+    try:
+        yield
+    finally:
+        _guard.state = previous
+
+
+def check_guard():
+    """Levanta AnalysisCancelled ou ReadingTimeExceeded se a leitura desta thread deve parar."""
+    state = getattr(_guard, 'state', None)
+    if not state:
+        return
+    should_stop, deadline = state
+    if should_stop is not None and should_stop():
+        raise AnalysisCancelled
+    if deadline is not None and time.monotonic() > deadline:
+        raise ReadingTimeExceeded
+
+
+def _lower_priority(proc):
+    """O Tesseract com prioridade abaixo do normal: a janela continua respondendo com todos os núcleos ocupados."""
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+
+            ctypes.windll.kernel32.SetPriorityClass(int(proc._handle), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+        elif hasattr(os, 'setpriority'):
+            os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
+    except (OSError, AttributeError, ValueError):  # o processo já terminou, ou o sistema não deixou: segue normal
+        pass
+
+
+@contextlib.contextmanager
+def _interruptible_wait(proc, seconds=None):
+    """Troca o timeout_manager do pytesseract: espera o Tesseract em passos curtos e o encerra na hora se a análise
+    foi cancelada ou o arquivo passou do tempo (o original só voltava quando a leitura terminava)."""
+    _lower_priority(proc)
+    end = time.monotonic() + seconds if seconds else None
+    try:
+        while True:
+            try:
+                _output, error_string = proc.communicate(timeout=POLL_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                try:
+                    check_guard()
+                except (AnalysisCancelled, ReadingTimeExceeded):
+                    _pytesseract.kill(proc, -1)
+                    raise
+                if end is not None and time.monotonic() > end:
+                    _pytesseract.kill(proc, -1)
+                    raise RuntimeError('Tesseract process timeout') from None
+        yield error_string
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            if stream is not None:
+                stream.close()
+
+
+_pytesseract.timeout_manager = _interruptible_wait  # o pytesseract procura a função pelo nome a cada leitura
+
 
 def _run_tesseract(function, image, **kwargs):
+    check_guard()  # cancelado ou sem tempo: nem começa outra leitura
     try:
         return function(image, timeout=OCR_TIMEOUT_SECONDS, **kwargs)
     except RuntimeError as exc:  # o pytesseract avisa a interrupção por tempo com este erro
@@ -87,6 +188,28 @@ def analyze_pdf(path, page_index=0, document_text=None):
     except Exception:
         LOGGER.exception('Erro inesperado ao extrair texto de %s', path)
     attempts = []
+    try:
+        early = _read_headers(path, page_index, document_text, attempts)
+    except ReadingTimeExceeded:
+        if not attempts:
+            raise  # nada lido: quem chamou diz que o tempo acabou
+        early = None  # o tempo acabou no meio: vale a melhor leitura até aqui (fica para revisar)
+    if early is not None:
+        return early
+    if attempts:
+        parsed, conf, angle = _best_attempt(attempts)
+        if parsed[2] is None:
+            month = next((candidate[0][2] for candidate in attempts if candidate[0][2]), None)
+            if month:
+                parsed = (parsed[0], parsed[1], month, parsed[3])
+        method = 'OCR' if angle == 0 else 'OCR 180 graus'
+        return parsed, method, conf
+    return None, 'Falhou', 0
+
+
+def _read_headers(path, page_index, document_text, attempts):
+    """As leituras do cabeçalho (e, se fracas, o resgate). Junta as leituras em attempts; devolve o resultado pronto
+    quando dá para decidir antes (folha bem lida, atestado ou declaração), senão None."""
     full_page_checked = False
     headers = render_header_candidates(path, page_index)
     for angle, header in headers:
@@ -146,15 +269,7 @@ def analyze_pdf(path, page_index=0, document_text=None):
         # Nada lido, ou só leituras fracas (nome truncado, mês faltando, confiança baixa): tenta o resgate e fica
         # com a melhor das leituras. Arquivos bem lidos nunca chegam aqui, então o lote não fica mais lento.
         attempts.extend(_rescue_header_attempts(path, page_index, headers))
-    if attempts:
-        parsed, conf, angle = _best_attempt(attempts)
-        if parsed[2] is None:
-            month = next((candidate[0][2] for candidate in attempts if candidate[0][2]), None)
-            if month:
-                parsed = (parsed[0], parsed[1], month, parsed[3])
-        method = 'OCR' if angle == 0 else 'OCR 180 graus'
-        return parsed, method, conf
-    return None, 'Falhou', 0
+    return None
 
 
 def _is_complete(parsed, conf, month_found=False):
@@ -301,6 +416,8 @@ def _document_search_text(path, max_pages=2):
                 if max(scores['Atestados'], scores['Declarações']) >= 4:
                     LOGGER.info('Documento classificado no fallback: %s, ângulo %s', path, angle)
                     break
+    except (AnalysisCancelled, ReadingTimeExceeded):
+        raise  # cancelado ou sem tempo: não é uma falha do arquivo
     except Exception:
         LOGGER.exception('Falha ao classificar documento %s', path)
     return normalize_text('\n'.join(collected))
@@ -348,13 +465,32 @@ def _document_search_text_exhaustive(path, max_pages=3):
                             angle,
                         )
                         return normalize_text('\n'.join(collected))
+    except (AnalysisCancelled, ReadingTimeExceeded):
+        raise  # cancelado ou sem tempo: não é uma falha do arquivo
     except Exception:
         LOGGER.exception('Falha no fallback completo de %s', path)
     return normalize_text('\n'.join(collected))
 
 
 def analyze_document(path, page_index=0):
-    """Use cheap evidence first and reserve full-page OCR for unresolved files."""
+    """Use cheap evidence first and reserve full-page OCR for unresolved files.
+
+    Com reading_guard, um arquivo que passa do tempo de leitura volta como não identificado (método "Tempo
+    esgotado"), para conferir à mão; e o cancelamento interrompe a leitura (AnalysisCancelled sobe para quem chamou)."""
+    try:
+        return _analyze_document(path, page_index)
+    except ReadingTimeExceeded:
+        LOGGER.info('Leitura de %s passou do tempo: fica como não identificado', path)
+        return {
+            'category': None,
+            'document_type': 'Não identificado',
+            'parsed': None,
+            'method': TIME_EXCEEDED_METHOD,
+            'conf': 0,
+        }
+
+
+def _analyze_document(path, page_index=0):
     embedded = _embedded_document_text(path)
     if embedded:
         category = classify_extra_document(path, embedded)

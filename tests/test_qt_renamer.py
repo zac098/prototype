@@ -338,7 +338,7 @@ class AnalysisTests(RenamerCase):
         self.cancel_choice = 'keep'
         self.page.request_cancel_analysis()
         self.assertFalse(self.page.cancel_btn.isEnabled())
-        self.assertIn('Cancelamento solicitado', self.page.status_label.text())
+        self.assertIn('Cancelando', self.page.status_label.text())  # as leituras em andamento são interrompidas
         release.set()
         self.wait_until(lambda: not self.page.analysis_running)
         done = [p for p in files if self.status_of(p) != 'Pendente']
