@@ -1,11 +1,17 @@
 RDF - FERRAMENTAS DE PDF E RENOMEADOR DE FOLHAS - PACOTE PARA AVALIAÇÃO INSTITUCIONAL
-Versão 4.4.0
+Versão 4.5.0
 
 FINALIDADE
 Caixa de ferramentas de PDF que funciona offline (unir, dividir, comprimir, converter, girar, proteger, tarjar dados pessoais e outras), incluindo o renomeador de folhas de ponto, atestados e declarações.
 Ferramenta interna de automacao documental com OCR, classificacao, revisao humana, visualizacao e exportacao de documentos.
 
-ALTERACOES DESTA EDICAO (4.4.0)
+ALTERACOES DESTA EDICAO (4.5.0)
+- Marca d'agua com previa ao vivo: a pagina aparece com a marca d'agua exatamente como vai sair, mudando enquanto voce ajusta.
+- Numeros de pagina: clique num dos pontos sobre a pagina para escolher onde vai o numero, ja vendo o numero na pagina.
+- Girar PDF pelas miniaturas: escolha as paginas e gire com os botoes (cada pagina pode ter o seu giro).
+- Dividir PDF pelas miniaturas: clique na pagina onde comeca cada parte; cada cor vira um arquivo.
+
+ALTERACOES DA EDICAO 4.4.0
 - Zoom no Cortar margens e no Tarjar dados: botoes - e +, Ctrl + roda do mouse (amplia onde esta o ponteiro) e Ctrl 0 para ver a pagina inteira.
 - Miniaturas das paginas em quatro tamanhos (Remover, Extrair e Organizar); a previa do arquivo cresce com a janela.
 - Renomear folhas: cancelar a analise agora e na hora, e um arquivo que nao e folha de ponto nao prende mais a analise (ate 30 s por arquivo; passou disso, fica como nao identificado para conferir a mao).

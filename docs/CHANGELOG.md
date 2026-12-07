@@ -1,5 +1,17 @@
 # Histórico de alterações
 
+## 4.5.0 - Marca d'água, números, girar e dividir vendo o resultado
+
+### Novidades
+- **Marca d'água com prévia ao vivo.** A página aparece grande, já com a marca d'água exatamente como vai sair. Ela muda enquanto você troca o texto, a direção, a cor, o tamanho e a intensidade. A prévia é desenhada pelo mesmo código que grava o PDF.
+- **Números de página: clique onde o número vai.** Seis pontos em volta da página (cantos e meio, em cima e embaixo) escolhem a posição com um clique, e a página já mostra o número no formato e no tamanho escolhidos. A página mostrada é a primeira numerada.
+- **Girar PDF pelas miniaturas.** As páginas aparecem já giradas como vão ficar. Escolha algumas e gire com ↺ ↻ (sem escolher nenhuma, gira todas; duplo clique gira uma), e cada página pode ter o seu próprio giro. As opções se preenchem sozinhas.
+- **Dividir PDF clicando nas páginas.** Clique na página onde começa cada parte: cada parte ganha uma cor e vira um arquivo, e os intervalos se preenchem sozinhos. "A cada N páginas" e "Uma página por arquivo" também mostram as partes nas cores.
+- A prévia da marca d'água e dos números também tem zoom (Ctrl + roda do mouse).
+
+### Correções
+- Girar PDF com "Só algumas páginas" e o campo de páginas vazio girava todas as páginas. Agora pede para escolher as páginas.
+
 ## 4.4.0 - Zoom na página e telas que se ajustam à janela
 
 ### Novidades

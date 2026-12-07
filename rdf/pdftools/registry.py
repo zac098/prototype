@@ -82,12 +82,14 @@ class Tool:
     ordered: bool = False  # a ordem da lista importa (mostra as setas para subir e descer)
     any_format: bool = True  # aceita também imagens, texto, HTML e Office (convertidos para PDF); False: só PDF
     output_ext: str = 'pdf'  # extensão do que a ferramenta grava (pdf, ou txt em "PDF para texto")
-    # Escolha de páginas por miniaturas, ligada a uma opção de texto: ("select" ou "order", chave da opção)
+    # Páginas por miniaturas, ligadas a uma opção de texto: ("select", "order", "rotate" ou "split", chave da opção)
     page_picker: tuple = ()
     # Margens escolhidas com o mouse sobre a página (Cortar margens): opções top, bottom, left e right, em mm
     crop_picker: bool = False
     # Áreas desenhadas com o mouse sobre as páginas (Tarjar dados): vão para a operação como values['areas']
     area_picker: bool = False
+    # Prévia ao vivo da primeira página com o carimbo ("watermark" ou "numbers"; nos números, clicar escolhe a posição)
+    live_preview: str = ''
 
     @property
     def icon(self):
@@ -143,7 +145,11 @@ def _run_pdf_to_images(source, dest, o, progress):
 
 
 def _run_rotate(source, dest, o, progress):
+    if o.get('turns'):  # giros diferentes por página, escolhidos nas miniaturas
+        return ops.rotate_pdf(source, dest, progress=progress, turns=o['turns'])
     spec = o['pages'] if o['scope'] == 'Só algumas páginas' else ''
+    if o['scope'] == 'Só algumas páginas' and not spec.strip():
+        raise ops.PdfToolError('Escolha as páginas a girar (ou "Todas as páginas").')  # antes, girava todas
     return ops.rotate_pdf(source, dest, o['angle'], spec, progress)
 
 
@@ -229,6 +235,7 @@ TOOLS = (
         suffix='_dividido',
         action='Dividir PDF',
         keywords='separar cortar split',
+        page_picker=('split', 'ranges'),
         options=(
             Option(
                 'mode',
@@ -445,6 +452,7 @@ TOOLS = (
         suffix='_girado',
         action='Girar PDF',
         keywords='rotacionar virar girar rotate',
+        page_picker=('rotate', 'pages'),
         options=(
             Option('angle', 'Girar', 'choice', '90° para a direita', tuple(choices.ROTATIONS)),
             Option('scope', 'Quais páginas', 'choice', 'Todas as páginas', ('Todas as páginas', 'Só algumas páginas')),
@@ -479,6 +487,7 @@ TOOLS = (
         suffix='_numerado',
         action='Adicionar números',
         keywords='numerar paginar numeracao',
+        live_preview='numbers',
         options=(
             Option('position', 'Posição', 'choice', 'Inferior centralizado', choices.NUMBER_POSITIONS),
             Option('style', 'Formato', 'choice', 'Página 1 de N', choices.NUMBER_FORMATS),
@@ -497,6 +506,7 @@ TOOLS = (
         suffix='_marca_dagua',
         action='Aplicar marca d\'água',
         keywords='marca dagua texto confidencial watermark',
+        live_preview='watermark',
         options=(
             Option('text', 'Texto', 'text', 'CONFIDENCIAL'),
             Option('angle', 'Direção', 'choice', 'Diagonal', ('Diagonal', 'Horizontal')),
