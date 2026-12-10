@@ -21,7 +21,7 @@ if HAS_QT:
     from rdf.core import settings
     from rdf.qt import motion
     from rdf.qt.__main__ import create_app
-    from rdf.qt.thumbnails import ThumbnailLoader
+    from rdf.qt.thumbnails import ThumbnailLoader, _Signals, _Task, render_page
     from rdf.qt.tool_page import natural_key
     from rdf.qt.window import MainWindow
 
@@ -257,6 +257,19 @@ class LoaderTests(PageTestCase):
         loader.request(self.tmp / 'nao-existe.pdf', [0], 60)
         self.wait_until(lambda: failures)
 
+    def test_a_cancelled_request_delivers_nothing(self):
+        """O que o pedido cancelado ainda desenhou chega depois do cancel e é descartado: nada aparece na tela."""
+        loader = ThumbnailLoader()
+        self.addCleanup(loader.deleteLater)
+        delivered = []
+        loader.ready.connect(lambda path, index, image: delivered.append(index))
+        loader.finished.connect(lambda: delivered.append('fim'))
+        loader.request(make_pdf(self.tmp / 'tres.pdf', 3), range(3), 40)
+        loader.cancel()
+        loader.wait()
+        self.app.processEvents()
+        self.assertEqual(delivered, [])
+
     def test_the_preview_loader_answers_through_an_object_that_outlives_the_screen(self):
         """A prévia do renomeador: uma página ainda em desenho quando a tela é apagada avisa por um objeto que continua
         vivo (como nas miniaturas), e não por um filho da tela que o Qt pode estar apagando ao mesmo tempo."""
@@ -273,6 +286,69 @@ class LoaderTests(PageTestCase):
         loader.wait()
         screen.deleteLater()
         self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+class ThumbnailTaskTests(PageTestCase):
+    """A tarefa que desenha as miniaturas, rodada aqui mesmo: no app ela roda numa thread do Qt, que o teste não
+    acompanha passo a passo (e a medição de cobertura não enxerga)."""
+
+    def setUp(self):
+        super().setUp()
+        self.signals = _Signals()
+        self.drawn, self.failures, self.finished = [], [], []
+        self.signals.ready.connect(lambda request, path, index, image: self.drawn.append((index, image.width())))
+        self.signals.failed.connect(lambda request, path, reason: self.failures.append(reason))
+        self.signals.done.connect(self.finished.append)
+
+    def test_pages_outside_the_file_are_skipped(self):
+        path = str(make_pdf(self.tmp / 'duas.pdf', 2))
+        _Task(self.signals, {'request': 1}, 1, path, [-1, 0, 5, 1], 40, None).run()
+        self.assertEqual(self.drawn, [(0, 40), (1, 40)])
+        self.assertEqual((self.failures, self.finished), ([], [1]))
+
+    def test_a_newer_request_stops_the_drawing_and_closes_the_file(self):
+        """Trocar de arquivo no meio não gasta tempo desenhando o velho, e ele não fica aberto (no Windows, um PDF
+        aberto pelo app não pode ser apagado nem substituído)."""
+        path = str(make_pdf(self.tmp / 'tres.pdf', 3))
+        state = {'request': 1}
+        self.signals.ready.connect(lambda *_args: state.update(request=2))  # o pedido novo chega na 1ª página
+        real_open, opened = fitz.open, []
+
+        def open_and_keep(*args, **kwargs):
+            opened.append(real_open(*args, **kwargs))
+            return opened[-1]
+
+        with mock.patch('rdf.qt.thumbnails.fitz.open', side_effect=open_and_keep):
+            _Task(self.signals, state, 1, path, range(3), 40, None).run()
+        self.assertEqual([index for index, _width in self.drawn], [0])
+        self.assertEqual(self.finished, [1])
+        self.assertTrue(opened[0].is_closed)
+
+    def test_closing_the_screen_stops_the_drawing_in_progress(self):
+        """O pool espera a tarefa em curso quando a tela é apagada: ela precisa parar na próxima página, senão fechar
+        a tela de um PDF grande travaria a janela até desenhar todas."""
+        path = str(make_pdf(self.tmp / 'duas.pdf', 2))
+        loader = ThumbnailLoader()
+        task = _Task(self.signals, loader._state, loader._state['request'], path, range(2), 40, None)
+        loader.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+        task.run()
+        self.assertEqual(self.drawn, [])
+        self.assertEqual(len(self.finished), 1)
+
+    def test_a_thumbnail_fits_its_box_whatever_the_page_shape(self):
+        path = self.tmp / 'formatos.pdf'
+        with fitz.open() as document:
+            document.new_page(width=595, height=842)  # retrato (A4)
+            document.new_page(width=842, height=595)  # paisagem
+            document.save(path)
+        with fitz.open(path) as document:
+            portrait = render_page(document, 0, 120, 120)
+            landscape = render_page(document, 1, 120, 120)
+            by_width = render_page(document, 0, 120)
+        self.assertEqual((portrait.width(), portrait.height()), (85, 120))
+        self.assertEqual((landscape.width(), landscape.height()), (120, 85))
+        self.assertEqual((by_width.width(), by_width.height()), (120, 170))
 
 
 @unittest.skipUnless(HAS_QT, 'PySide6 não instalado')

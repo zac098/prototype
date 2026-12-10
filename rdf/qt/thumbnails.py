@@ -89,10 +89,6 @@ class ThumbnailLoader(QObject):
         # Ao apagar a tela, a tarefa em curso para na próxima página (o pool espera por ela ao ser destruído).
         self.destroyed.connect(lambda *_args, state=self._state: state.__setitem__('request', -1))
 
-    @property
-    def request_id(self):
-        return self._state['request']
-
     def request(self, path, pages, width, height=None):
         """Desenha as páginas (índices) de path. Cancela o pedido anterior. Devolve o número do pedido."""
         with self._lock:

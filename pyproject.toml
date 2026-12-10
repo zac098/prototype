@@ -48,6 +48,9 @@ known-first-party = ["rdf"]
 [tool.coverage.run]
 source = ["rdf"]
 branch = true
+# O teste do autoteste roda o app em outro processo (python -m rdf --autoteste): sem isto, o que ele exercita não
+# entrava na conta. O "coverage report" junta os arquivos de cada processo sozinho.
+patch = ["subprocess"]
 
 [tool.coverage.report]
 show_missing = true
