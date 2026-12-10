@@ -14,7 +14,8 @@ from rdf.core.batch import Batch, fold
 
 HAS_QT = importlib.util.find_spec('PySide6') is not None
 if HAS_QT:
-    from rdf.qt.renamer import PILL_TONES, StatusDelegate, format_remaining, pill_tone
+    from rdf.qt.renamer import format_remaining
+    from rdf.qt.renamer_ui import PILL_TONES, StatusDelegate, pill_tone
     from test_qt_renamer import RenamerCase
 else:  # pragma: no cover - sem Qt, só os testes do lote rodam
     RenamerCase = unittest.TestCase
