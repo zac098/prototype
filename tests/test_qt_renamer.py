@@ -25,6 +25,7 @@ HAS_QT = importlib.util.find_spec('PySide6') is not None
 if HAS_QT:
     from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
     from PySide6.QtGui import QDropEvent
+    from PySide6.QtWidgets import QPushButton
     from rdf.qt.__main__ import create_app
     from rdf.qt.renamer import RenamerPage
     from rdf.qt.window import MainWindow
@@ -163,7 +164,10 @@ class LoadingTests(RenamerCase):
         self.assertEqual(len(files), 2)
         self.assertEqual(self.page.tree.topLevelItemCount(), 2)
         self.assertEqual(self.page.tree.topLevelItem(0).text(4), 'Pendente')
-        self.assertEqual(self.page.summary_label.text(), '2 arquivos  |  0 prontos  |  0 para revisar  |  2 bloqueados')
+        self.assertEqual(
+            self.page.summary_label.text().replace('\xa0', ' '),
+            '2 arquivos  |  0 prontos  |  0 para revisar  |  2 bloqueados',
+        )
         self.assertIn('2 arquivo(s) adicionado(s). Total: 2.', self.page.status_label.text())
 
     def test_long_names_are_cut_in_the_middle_so_the_month_stays_visible(self):
@@ -277,7 +281,10 @@ class AnalysisTests(RenamerCase):
         self.assertEqual(batch.rows[by_name['atestado1.pdf']]['category'], 'Atestados')
         self.assertEqual(batch.status(by_name['ruim1.pdf']), 'ERRO')
         self.assertEqual(batch.status(by_name['outro.pdf']), 'NAO RECONHECIDO')
-        self.assertEqual(self.page.summary_label.text(), '5 arquivos  |  2 prontos  |  1 para revisar  |  2 bloqueados')
+        self.assertEqual(
+            self.page.summary_label.text().replace('\xa0', ' '),
+            '5 arquivos  |  2 prontos  |  1 para revisar  |  2 bloqueados',
+        )
         self.assertEqual(self.page.items[by_name['folha100.pdf']].text(3), '95%')
         self.assertEqual(self.page.items[by_name['atestado1.pdf']].text(3), 'N/A')
         self.assertEqual(self.page.progress.value(), 5)
@@ -300,17 +307,21 @@ class AnalysisTests(RenamerCase):
 
         self.page.analyze_function = slow
         self.load('folha1.pdf')
+        footer = (self.page.cancel_btn, self.page.progress)
+        self.assertTrue(all(part.isHidden() for part in footer))  # sem análise, nada de Cancelar nem barra vazia
         self.page.start_analysis()
         self.assertTrue(self.page.analysis_running)
         self.assertFalse(self.page.analyze_btn.isEnabled())
         self.assertFalse(self.page.export_btn.isEnabled())
         self.assertFalse(self.page.chapa_check.isEnabled())
         self.assertTrue(self.page.cancel_btn.isEnabled())
+        self.assertFalse(any(part.isHidden() for part in footer))
         self.page.approve_selected()
         self.assertEqual(self.messages[-1][1], 'Análise em andamento')
         gate.set()
         self.wait_until(lambda: not self.page.analysis_running)
         self.assertTrue(self.page.export_btn.isEnabled())
+        self.assertTrue(all(part.isHidden() for part in footer))
 
     def test_verifying_selected_files_only_rereads_those(self):
         files = self.load('folha1.pdf', 'folha2.pdf')
@@ -382,6 +393,54 @@ class AnalysisTests(RenamerCase):
         gate.set()
         self.wait_until(lambda: not self.page.analysis_running)
         self.assertIn('Análise concluída', self.page.status_label.text())
+
+    def by_name(self, name):
+        return next(path for path in self.page.batch.files if Path(path).name == name)
+
+    def test_the_first_file_to_review_is_selected_and_shown_when_the_analysis_ends(self):
+        """Antes, nada ficava selecionado e a prévia mostrava "Página 0 de 0" até um clique na lista."""
+        self.load('folha100.pdf', 'folha200baixa.pdf', 'ruim1.pdf')
+        self.analyze_all()
+        review = self.by_name('folha200baixa.pdf')  # o OK vem antes na lista, mas é o de confiança baixa que pede olhar
+        self.assertEqual(self.page.selected_paths(), [review])
+        self.assertEqual(self.page.preview_path, review)  # a página dele já está sendo carregada
+        self.assertIn('Análise concluída', self.page.status_label.text())  # o aviso do fim continua lá
+
+    def test_with_nothing_to_review_the_first_file_is_shown(self):
+        self.load('folha100.pdf', 'folha200.pdf')
+        self.analyze_all()
+        self.assertEqual(self.page.selected_paths(), [self.by_name('folha100.pdf')])
+
+    def test_a_selection_made_by_the_user_is_kept(self):
+        self.load('folha100.pdf', 'folha200baixa.pdf', 'folha300.pdf')
+        chosen = self.by_name('folha300.pdf')
+        self.select(chosen)
+        self.analyze_all()
+        self.assertEqual(self.page.selected_paths(), [chosen])
+
+    def test_only_files_left_visible_by_the_filter_are_chosen(self):
+        self.load('folha100.pdf', 'folha200.pdf')
+        self.page.search_edit.setText('200')
+        self.analyze_all()
+        self.assertEqual(self.page.selected_paths(), [self.by_name('folha200.pdf')])
+
+    def test_discarding_the_analysis_selects_nothing(self):
+        self.load('folha1.pdf')
+        release, started = threading.Event(), threading.Event()
+
+        def blocking(path, page_index):
+            started.set()
+            release.wait(5)
+            return fake_analyzer(path, page_index)
+
+        self.page.analyze_function = blocking
+        self.page.start_analysis()
+        self.wait_until(started.is_set)
+        self.cancel_choice = 'discard'
+        self.page.request_cancel_analysis()
+        release.set()
+        self.wait_until(lambda: not self.page.analysis_running)
+        self.assertEqual(self.page.selected_paths(), [])
 
 
 class ActionTests(RenamerCase):
@@ -750,7 +809,40 @@ class LayoutTests(RenamerCase):
         from PySide6.QtWidgets import QLabel
 
         captions = [label.text() for label in self.page.findChildren(QLabel) if label.objectName() == 'caption']
-        self.assertEqual(captions, ['1 · Adicionar', '2 · Analisar', '3 · Aprovar e exportar'])
+        self.assertEqual(captions, ['1 · Adicionar', '2 · Analisar', '3 · Aprovar os selecionados como'])
+
+    def test_the_approve_buttons_say_what_they_do_and_need_a_selection(self):
+        """Regressão: "Folha", "Atestado" e "Declaração" não diziam o que faziam nem sobre quais arquivos."""
+        buttons = self.page.approve_buttons
+        for button, kind in zip(buttons, ('folha de ponto', 'atestado', 'declaração')):
+            self.assertEqual(button.accessibleName(), f'Aprovar os selecionados como {kind}')
+        files = self.load('folha100.pdf', 'folha200.pdf')
+        self.analyze_all()
+        self.select()
+        self.assertFalse(any(button.isEnabled() for button in buttons))  # sem seleção, nada a aprovar
+        self.select(files[0])
+        self.assertTrue(all(button.isEnabled() for button in buttons))
+
+    def test_a_squeezed_toolbar_trims_its_spacing_but_keeps_the_texts(self):
+        """Regressão: a largura da barra era medida antes de os botões trocarem de texto ou de margem, e a barra ficava
+        apertada à toa (ou não apertava quando precisava)."""
+        page = self.page
+        self.assertFalse(page.toolbar_dense)
+        buttons = [widget for widget in page.toolbar_buttons if isinstance(widget, QPushButton)]
+        texts = [button.text() for button in buttons]
+        normal = page.toolbar_card.minimumSizeHint().width()
+        page.set_toolbar_dense(True)
+        self.assertLess(page.toolbar_card.minimumSizeHint().width(), normal)  # medida na hora, sem esperar a tela
+        self.assertEqual([button.text() for button in buttons], texts)  # as mensagens citam os botões pelo nome
+        page.set_toolbar_dense(False)
+        self.assertEqual(page.toolbar_card.minimumSizeHint().width(), normal)
+
+    def test_the_footer_message_wraps_instead_of_being_cut(self):
+        self.assertTrue(self.page.status_label.wordWrap())
+        self.assertTrue(self.page.summary_label.wordWrap())
+        self.load('folha1.pdf')
+        counts = self.page.summary_label.text().split('  |  ')
+        self.assertTrue(all(' ' not in count for count in counts))  # quebra só entre as contagens
 
     def test_the_toolbar_buttons_share_one_height(self):
         heights = {

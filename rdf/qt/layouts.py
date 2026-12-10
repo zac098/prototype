@@ -133,6 +133,17 @@ class FlowLayout(QLayout):
         return used_height + margins.top() + margins.bottom()
 
 
+def invalidate_layout(layout):
+    """Esquece as medidas guardadas deste layout e dos que estão dentro dele. Depois de trocar o texto ou o estilo de
+    um botão, o Qt só refaz na hora as do layout de cima; as de dentro (uma coluna dentro da linha) ficam velhas até o
+    próximo ciclo de eventos, e minimumSize() mediria os textos antigos."""
+    layout.invalidate()
+    for index in range(layout.count()):
+        inner = layout.itemAt(index).layout()
+        if inner is not None:
+            invalidate_layout(inner)
+
+
 def flow_widget(widgets, spacing=6, alignment=Qt.AlignRight):
     """Um QWidget com os widgets num FlowLayout (botões de uma barra que quebram de linha quando não cabem)."""
     holder = QWidget()
@@ -162,9 +173,27 @@ class ResponsiveRow(QWidget):
         self._place(False)
 
     def needed_width(self):
-        """Largura para a dica e os controles caberem lado a lado."""
+        """Largura para a dica e os controles caberem lado a lado (só os controles, se a dica estiver escondida)."""
+        if self.lead.isHidden():
+            return self.controls.sizeHint().width()
         lead = self.lead_min if self.lead_min is not None else self.lead.sizeHint().width()
         return lead + self.grid.horizontalSpacing() + self.controls.sizeHint().width()
+
+    def height_with_lead(self, width):
+        """Altura que a linha teria nesta largura com a dica à mostra (para saber quanto custa mostrar uma dica
+        escondida). Segue a mesma regra de refit: lado a lado quando cabe, senão a dica em cima."""
+
+        def height(widget, wide):
+            value = widget.heightForWidth(max(1, wide))
+            return value if value >= 0 else widget.sizeHint().height()
+
+        controls = self.controls.sizeHint().width()
+        lead_min = self.lead_min if self.lead_min is not None else self.lead.sizeHint().width()
+        if width >= lead_min + self.grid.horizontalSpacing() + controls:
+            return max(
+                height(self.lead, width - self.grid.horizontalSpacing() - controls), height(self.controls, controls)
+            )
+        return height(self.lead, width) + self.grid.verticalSpacing() + height(self.controls, min(width, controls))
 
     def refit(self):
         self._place(self.width() < self.needed_width())

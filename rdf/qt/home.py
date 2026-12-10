@@ -6,8 +6,8 @@ a seta para baixo entra na lista e as setas andam entre as ferramentas. Arquivos
 pergunta com qual ferramenta abri-los.
 """
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QFontMetrics, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
     QGridLayout,
@@ -24,6 +24,7 @@ from rdf import APP_VERSION
 from rdf.core import settings
 from rdf.pdftools.registry import CATEGORIES, NEW_TOOLS, TOOLS_BY_ID, search_tools
 from rdf.qt import icons, theme
+from rdf.qt.layouts import flow_widget
 from rdf.qt.updater import UpdateBanner, WhatsNewBanner
 from rdf.qt.widgets import BrandMark, SearchBar, SmoothScrollArea, ToolRow, icon_button
 
@@ -31,11 +32,25 @@ COLUMN_MIN_WIDTH = 330
 COLUMN_GAP = 18
 MAX_COLUMNS = 3
 SIDE_MARGIN = 36
-CHIPS_BELOW = 900  # abaixo desta largura os filtros por categoria somem (a busca continua)
 ALL = 'Todas'
 FAVORITES = 'Favoritas'
 RECENT = 'Usadas recentemente'
 THEME_LABELS = {'sistema': 'Igual ao Windows', 'claro': 'Claro', 'escuro': 'Escuro'}
+
+
+class CategoryChip(QPushButton):
+    """Filtro por categoria. O escolhido aparece em negrito, mais largo que o texto normal: o tamanho já reserva essa
+    largura, senão a última letra saía cortada ("Edita" no lugar de "Editar")."""
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        bold = QFont(self.font())
+        bold.setWeight(QFont.DemiBold)  # o mesmo peso do filtro escolhido no tema (font-weight: 600)
+        extra = QFontMetrics(bold).horizontalAdvance(self.text()) - self.fontMetrics().horizontalAdvance(self.text())
+        return QSize(hint.width() + max(0, extra), hint.height())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
 
 
 class HomePage(QWidget):
@@ -173,15 +188,14 @@ class HomePage(QWidget):
         return header
 
     def _build_chips(self):
-        self.chips_box = QWidget()
-        row = QHBoxLayout(self.chips_box)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        # Os filtros quebram de linha numa janela estreita, em vez de sumir: escondidos, a categoria escolhida
+        # continuava valendo, e uma busca por "unir" com "Editar" marcado respondia "nenhuma ferramenta encontrada"
+        # sem mostrar por quê nem como sair dali.
         self.chip_group = QButtonGroup(self)
         self.chip_group.setExclusive(True)
         self.chips = {}
         for name in (ALL, *CATEGORIES):
-            chip = QPushButton(name)
+            chip = CategoryChip(name)
             chip.setProperty('chip', True)
             chip.setCheckable(True)
             chip.setCursor(Qt.PointingHandCursor)
@@ -189,9 +203,8 @@ class HomePage(QWidget):
             chip.clicked.connect(lambda _checked=False, value=name: self.set_category(value))
             self.chip_group.addButton(chip)
             self.chips[name] = chip
-            row.addWidget(chip)
-        row.addStretch(1)
         self.chips[ALL].setChecked(True)
+        self.chips_box = flow_widget(self.chips.values(), spacing=8, alignment=Qt.AlignLeft)
         return self.chips_box
 
     # ---- tema e ajuda --------------------------------------------------------------------
@@ -338,14 +351,22 @@ class HomePage(QWidget):
                 groups.append((category, group))
         for title, group in groups:
             self._add_section(title, group)
-        self.empty_label.setText(
-            f'Nenhuma ferramenta encontrada para “{self.query}”. Tente outras palavras, como "juntar", "senha" ou '
-            '"girar".'
-            if self.query
-            else 'Nenhuma ferramenta nesta categoria.'
-        )
+        self.empty_label.setText(self.empty_text())
         self.empty_label.setVisible(not tools)
         self.layout_columns(force=True)
+
+    def empty_text(self):
+        if not self.query:
+            return 'Nenhuma ferramenta nesta categoria.'
+        if self.category != ALL and search_tools(self.query):  # existe, mas em outra categoria
+            return (
+                f'Nenhuma ferramenta de “{self.category}” encontrada para “{self.query}”. Escolha “{ALL}” acima para '
+                'buscar em todas as categorias.'
+            )
+        return (
+            f'Nenhuma ferramenta encontrada para “{self.query}”. Tente outras palavras, como "juntar", "senha" ou '
+            '"girar".'
+        )
 
     def _add_section(self, title_text, group):
         section = QWidget()
@@ -451,6 +472,4 @@ class HomePage(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.layout_columns()
-        width = self.width()
-        self.chips_box.setVisible(width >= CHIPS_BELOW)
-        self.brand_box.setVisible(width >= 720)
+        self.brand_box.setVisible(self.width() >= 720)

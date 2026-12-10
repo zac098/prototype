@@ -347,6 +347,12 @@ class ToolPage(QWidget):
         self.clear_button.clicked.connect(self.clear_files)
         buttons.addWidget(self.remove_button)
         buttons.addWidget(self.clear_button)
+        if not tool.multiple:
+            # Com um arquivo só, "Remover" e "Limpar tudo" faziam a mesma coisa: fica um botão, que sempre funciona (o
+            # "Remover" dependia de o arquivo estar selecionado na lista), e sobra altura para as páginas.
+            self.remove_button.hide()
+            icons.set_themed_icon(self.clear_button, 'trash', 'ink', 16)
+            self.clear_button.setToolTip('Tirar o arquivo (atalho: Delete)')
         self.bar = QGridLayout()
         self.bar.setHorizontalSpacing(8)
         self.bar.setVerticalSpacing(8)
@@ -450,7 +456,8 @@ class ToolPage(QWidget):
 
     def fit_compact_tree(self):
         """A lista baixa mostra linhas inteiras: uma (ferramenta de um arquivo só, ou um arquivo na lista) ou duas.
-        Com uma altura fixa em pixels, a segunda linha aparecia cortada ao meio."""
+        Com uma altura fixa em pixels, a segunda linha aparecia cortada ao meio. Numa janela baixa, sem os títulos das
+        colunas: a linha se explica sozinha ("folha.pdf  PDF  3  120 KB"), e a altura vai para as páginas."""
         if not self.compact_tree:
             return
         rows = min(2, max(1, len(self.files))) if self.tool.multiple and not self.short else 1
@@ -458,7 +465,8 @@ class ToolPage(QWidget):
             row = self.tree.sizeHintForRow(0)
         else:
             row = self.tree.fontMetrics().height() + 16  # o espaçamento das linhas no tema (7 px em cima e embaixo)
-        header = self.tree.header().sizeHint().height()
+        self.tree.setHeaderHidden(self.short)
+        header = 0 if self.short else self.tree.header().sizeHint().height()
         self.tree.setFixedHeight(header + rows * row + 2 * self.tree.frameWidth() + 2)
 
     def arrange_bar(self, narrow):
@@ -468,21 +476,20 @@ class ToolPage(QWidget):
         self.add_button.setText(
             ('Adicionar' if narrow else 'Adicionar mais') if multiple else ('Trocar' if narrow else 'Trocar arquivo')
         )
-        self.clear_button.setText('Limpar' if narrow else 'Limpar tudo')
+        self.clear_button.setText(('Limpar' if narrow else 'Limpar tudo') if multiple else 'Remover')
         for button in self.bar_buttons.findChildren(QPushButton):
             button.setMinimumWidth(button.sizeHint().width())  # nunca menor que o próprio texto
         self._bar_stacked = None  # os botões mudaram de tamanho: confere de novo onde a barra cabe
-        self.fit_bar(force_stacked=narrow)
+        self.fit_bar()
 
-    def fit_bar(self, force_stacked=None):
+    def fit_bar(self):
         """Contador e botões na mesma linha quando cabem; senão, os botões descem para a linha de baixo (as setas e
-        os ícones deixam a barra do Unir PDF larga: numa janela média os botões ficavam cortados)."""
-        if force_stacked is None:
-            force_stacked = self.narrow
+        os ícones deixam a barra do Unir PDF larga: numa janela média os botões ficavam cortados). Vale também na
+        janela estreita: lá a barra descia sempre, e uma linha a mais tirava altura das páginas."""
         card = getattr(self, 'files_card', None)
         available = card.contentsRect().width() - 36 if card is not None else 10**6  # margens internas do cartão
         needed = self.counter.sizeHint().width() + self.bar.horizontalSpacing() + self.bar_buttons.sizeHint().width()
-        stacked = bool(force_stacked) or needed > available
+        stacked = needed > available
         if stacked == getattr(self, '_bar_stacked', None):
             return
         self._bar_stacked = stacked

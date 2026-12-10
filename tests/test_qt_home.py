@@ -142,6 +142,50 @@ class FilterAndKeyboardTests(HomeTestCase):
         self.assertFalse(self.home.empty_label.isHidden())
         self.assertIn('xyzxyz', self.home.empty_label.text())
 
+    def test_a_search_outside_the_chosen_category_says_where_to_look(self):
+        self.home.chips['Editar'].click()
+        self.home.search.edit.setText('unir')
+        self.assertEqual(self.home.cards, [])
+        message = self.home.empty_label.text()
+        self.assertFalse(self.home.empty_label.isHidden())
+        self.assertIn('“Editar”', message)
+        self.assertIn('“Todas”', message)  # e como sair dali
+        self.home.chips['Todas'].click()
+        self.assertIn('merge', [card.tool.id for card in self.home.cards])
+
+    def test_the_category_chips_stay_in_a_narrow_window(self):
+        """Regressão: abaixo de 900 px os filtros sumiam, mas a categoria escolhida continuava valendo (e a busca
+        respondia "nenhuma ferramenta encontrada" sem mostrar por quê)."""
+        self.home.chips['Editar'].click()
+        box = self.home.chips_box
+        chips = list(self.home.chips.values())
+        for width in (780, 900, 1300):
+            self.window.resize(width, 520)
+            self.app.processEvents()
+            self.assertTrue(all(chip.isVisible() for chip in chips), width)
+            for chip in chips:  # inteiros e dentro da faixa: os que não cabem descem para a linha de baixo
+                self.assertGreaterEqual(chip.width(), chip.sizeHint().width(), (width, chip.text()))
+                self.assertTrue(box.rect().contains(chip.geometry()), (width, chip.text()))
+            for index, chip in enumerate(chips):
+                for other in chips[index + 1 :]:
+                    self.assertFalse(chip.geometry().intersects(other.geometry()), (width, chip.text(), other.text()))
+        self.assertTrue(self.home.chips['Editar'].isChecked())
+
+    def test_the_chosen_category_fits_its_bold_text(self):
+        """Regressão: o filtro escolhido fica em negrito e, com uma fonte mais larga, a última letra saía cortada."""
+        from PySide6.QtGui import QFont, QFontMetrics
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton
+
+        for name, chip in self.home.chips.items():
+            chip.click()
+            self.app.processEvents()
+            option = QStyleOptionButton()
+            chip.initStyleOption(option)
+            text_area = chip.style().subElementRect(QStyle.SE_PushButtonContents, option, chip)  # sem a margem
+            bold = QFont(chip.font())
+            bold.setWeight(QFont.DemiBold)
+            self.assertGreaterEqual(text_area.width(), QFontMetrics(bold).horizontalAdvance(chip.text()), name)
+
 
 class ThemeAndDialogTests(HomeTestCase):
     def test_choosing_a_theme_applies_and_remembers_it(self):

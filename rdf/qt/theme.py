@@ -194,6 +194,10 @@ QPushButton[chip="true"] { border-radius: 12px; padding: 4px 13px; font-size: 9p
 QPushButton[chip="true"]:checked { background: @brand; color: @on_brand; border-color: @brand; font-weight: 600; }
 QPushButton[chip="true"]:checked:focus { border: 2px solid @ink; padding: 3px 12px; }
 QPushButton[chip="true"]:focus { padding: 3px 12px; }
+/* Barra do renomeador numa janela estreita com fonte larga: menos margem interna, os mesmos textos (depois das
+   variantes, para valer também no botão principal; o :focus desconta a borda de 2 px, sem o botão mudar de tamanho). */
+QPushButton[dense="true"] { padding: 8px 8px; }
+QPushButton[dense="true"]:focus { padding: 7px 7px; }
 
 QToolButton#iconButton {
     background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 6px; color: @icon;

@@ -183,10 +183,12 @@ class PagePicker(QWidget):
         self.controls = flow_widget([*self.buttons.values(), sizes], spacing=6)
         self.head = ResponsiveRow(self.caption, self.controls, lead_min=240)
         layout.addWidget(self.head)
+        self._caption_hidden_at = None  # tamanho da tela quando a dica saiu por falta de altura (veja fit_caption)
 
         self.grid = _Grid()
         self.grid.setObjectName('thumbs')
         self.grid.setAccessibleName('Miniaturas das páginas')
+        self.grid.setAccessibleDescription(self.caption.text())
         self.grid.setViewMode(QListView.ListMode)
         self.grid.setFlow(QListView.LeftToRight)
         self.grid.setWrapping(True)
@@ -230,6 +232,26 @@ class PagePicker(QWidget):
         theme.manager().changed.connect(self.repaint_badges)
         self.loader.failed.connect(lambda _path, reason: self.show_message(f'Miniaturas indisponíveis: {reason}'))
         self._update_size_buttons()
+
+    def fit_caption(self):
+        """A dica fica em cima das miniaturas enquanto sobra altura para uma fileira inteira delas (no tamanho menor).
+        Quando não sobra, ela sai e vira a dica do mouse da grade: na janela mínima, a dica e os botões deixavam a grade
+        mais baixa que uma miniatura, e nenhuma página aparecia inteira."""
+        room = self.grid.viewport().height()
+        if not self.caption.isHidden():
+            if room < CELL.height():
+                self._caption_hidden_at = self.size()
+                self._show_caption(False)
+            return
+        if self.size() == self._caption_hidden_at:
+            return  # nada mudou desde que ela saiu: mostrar de novo faria a tela ir e voltar sem parar
+        cost = self.head.height_with_lead(self.head.width()) - self.head.height()
+        if room - cost >= CELL.height():
+            self._show_caption(True)
+
+    def _show_caption(self, show):
+        self.caption.setVisible(show)
+        self.grid.setToolTip('' if show else self.caption.text())
 
     def _default_hint(self):
         if self.mode == 'order':
@@ -276,6 +298,8 @@ class PagePicker(QWidget):
         self.bigger_button.setEnabled(self.level < self.max_level())
 
     def eventFilter(self, watched, event):
+        if watched is self.grid.viewport() and event.type() == QEvent.Resize:
+            self.fit_caption()
         if watched is self.grid.viewport() and event.type() == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
             steps = event.angleDelta().y()
             if steps:

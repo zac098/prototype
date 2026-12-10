@@ -103,12 +103,14 @@ class RenamerV4Tests(RenamerCase):
 
     def test_f3_walks_through_the_files_that_need_review(self):
         self.assertIn('(2)', self.page.next_btn.text())
-        first = self.page.select_next_attention()
-        self.assertEqual(first, self.by_name['folha200baixa.pdf'])
-        self.assertEqual(self.page.selected_paths(), [first])
+        first = self.by_name['folha200baixa.pdf']
+        self.assertEqual(self.page.selected_paths(), [first])  # a análise termina mostrando o primeiro a revisar
         second = self.page.select_next_attention()
         self.assertEqual(second, self.by_name['ruim1.pdf'])
+        self.assertEqual(self.page.selected_paths(), [second])
         self.assertEqual(self.page.select_next_attention(), first)  # dá a volta
+        self.page.tree.clearSelection()
+        self.assertEqual(self.page.select_next_attention(), first)  # sem seleção, começa pelo primeiro
 
     def test_f3_finds_a_file_hidden_by_the_search(self):
         self.page.search_edit.setText('folha100')

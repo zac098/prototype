@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QSpacerItem,
     QSplitter,
     QStackedWidget,
     QStyle,
@@ -50,7 +51,7 @@ from rdf.core.io_files import INPUT_EXTENSIONS
 from rdf.core.ocr import READ_BUDGET_SECONDS, RECHECK_BUDGET_SECONDS, TIME_EXCEEDED_METHOD
 from rdf.qt import dialogs, icons, theme
 from rdf.qt.busy import Responsive
-from rdf.qt.layouts import ResponsiveRow, flow_widget
+from rdf.qt.layouts import ResponsiveRow, flow_widget, invalidate_layout
 from rdf.qt.preview import PageLoader, PreviewView
 from rdf.qt.theme import COLORS
 from rdf.qt.widgets import BackButton, DropIcon
@@ -144,6 +145,8 @@ class StatusDelegate(QStyledItemDelegate):
 
 NARROW_BELOW = 1100  # abaixo desta largura: sem as colunas Leitura/Confiança, botões e prévia mais enxutos
 SHORT_BELOW = 580
+DIVIDER_GAP = 16  # espaço de cada lado das divisórias da barra de cima (DENSE_DIVIDER_GAP quando ela aperta)
+DENSE_DIVIDER_GAP = 8
 SAVE_DELAY_MS = 400
 SELECT_DELAY_MS = 140
 CHECKPOINT_EVERY = 10
@@ -286,6 +289,7 @@ class RenamerPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(0)
         layout.addLayout(row)
+        self.toolbar_gaps = []  # os espaços dos dois lados de cada divisória (veja set_toolbar_dense)
 
         # Voltar fica dentro do cartão, à esquerda das etapas (sem coluna vazia na janela).
         self.back_button = BackButton()
@@ -295,9 +299,7 @@ class RenamerPage(QWidget):
         lead.addWidget(self.back_button, 0, Qt.AlignTop)
         lead.addStretch(1)
         row.addLayout(lead)
-        row.addSpacing(16)
-        row.addWidget(vertical_line())
-        row.addSpacing(16)
+        self._add_divider(row)
 
         step1 = QVBoxLayout()
         step1.setSpacing(6)
@@ -326,19 +328,21 @@ class RenamerPage(QWidget):
 
         step3 = QVBoxLayout()
         step3.setSpacing(6)
-        step3.addWidget(self._caption('3 · Aprovar e exportar'))
+        # O título diz o que os três botões fazem (só "Folha", "Atestado" e "Declaração" não tinham verbo), e eles só
+        # ficam ativos com arquivos selecionados, como o "Verificar selecionados".
+        step3.addWidget(self._caption('3 · Aprovar os selecionados como'))
         approve_row = QHBoxLayout()
         approve_row.setSpacing(6)
         self.approve_btn = QPushButton('Folha')
-        self.approve_btn.setToolTip('Aprovar os selecionados como folha de ponto')
         self.approve_btn.clicked.connect(self.approve_selected)
         self.approve_atestado_btn = QPushButton('Atestado')
-        self.approve_atestado_btn.setToolTip('Aprovar os selecionados como atestado')
         self.approve_atestado_btn.clicked.connect(lambda: self.approve_as_category('Atestados'))
         self.approve_declaracao_btn = QPushButton('Declaração')
-        self.approve_declaracao_btn.setToolTip('Aprovar os selecionados como declaração')
         self.approve_declaracao_btn.clicked.connect(lambda: self.approve_as_category('Declarações'))
-        for button in (self.approve_btn, self.approve_atestado_btn, self.approve_declaracao_btn):
+        self.approve_buttons = (self.approve_btn, self.approve_atestado_btn, self.approve_declaracao_btn)
+        for button, kind in zip(self.approve_buttons, ('folha de ponto', 'atestado', 'declaração')):
+            button.setToolTip(f'Aprovar os arquivos selecionados como {kind}')
+            button.setAccessibleName(f'Aprovar os selecionados como {kind}')  # o leitor de tela lê a ação inteira
             approve_row.addWidget(button, 1)
         export_row = QHBoxLayout()
         export_row.setSpacing(6)
@@ -356,6 +360,9 @@ class RenamerPage(QWidget):
         step3.addLayout(approve_row)
         step3.addLayout(export_row)
 
+        self.toolbar_card = card
+        self.toolbar_dense = False
+        self._toolbar_need = None  # largura que a barra pede com a margem normal dos botões (veja fit_toolbar)
         # Todos os botões da barra com a mesma altura: as três etapas ficam alinhadas.
         self.toolbar_buttons = (
             self.select_files_btn,
@@ -375,11 +382,16 @@ class RenamerPage(QWidget):
         self.steps = (step1, step2, step3)
         for position, step in enumerate(self.steps):
             if position:
-                row.addSpacing(16)
-                row.addWidget(vertical_line())
-                row.addSpacing(16)
+                self._add_divider(row)
             row.addLayout(step, 3 if position == 2 else 2)
         return card
+
+    def _add_divider(self, row):
+        gaps = [QSpacerItem(DIVIDER_GAP, 0, QSizePolicy.Fixed, QSizePolicy.Minimum) for _ in range(2)]
+        row.addItem(gaps[0])
+        row.addWidget(vertical_line())
+        row.addItem(gaps[1])
+        self.toolbar_gaps += gaps
 
     @staticmethod
     def _caption(text):
@@ -423,6 +435,7 @@ class RenamerPage(QWidget):
         self.summary_label = QLabel('')
         self.summary_label.setObjectName('summary')
         self.summary_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.summary_label.setWordWrap(True)  # numa janela estreita com fonte larga, "0 bloqueados" saía cortado
         layout.addWidget(self.summary_label)
 
         naming = QHBoxLayout()
@@ -608,9 +621,14 @@ class RenamerPage(QWidget):
         self.status_label = QLabel('')
         self.status_label.setObjectName('status')
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)  # texto longo não alarga a janela
+        # Quebra de linha: o aviso do fim da análise (com o que fazer nos arquivos lentos) era cortado no meio de uma
+        # palavra, até numa janela grande, e só aparecia inteiro passando o mouse.
+        self.status_label.setWordWrap(True)
+        # Cancelar e o progresso só valem durante a análise: fora dela, ficam escondidos e o aviso ganha a largura.
         self.cancel_btn = QPushButton('Cancelar análise')
         self.cancel_btn.clicked.connect(self.request_cancel_analysis)
         self.cancel_btn.setEnabled(False)
+        self.cancel_btn.hide()
         self.open_export_btn = QPushButton('Abrir pasta exportada')
         self.open_export_btn.setProperty('variant', 'quiet')
         self.open_export_btn.clicked.connect(lambda: self.open_folder(self.last_export_folder))
@@ -620,6 +638,7 @@ class RenamerPage(QWidget):
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
         self.progress.setFixedWidth(210)
+        self.progress.hide()
         footer.addWidget(self.status_label, 1)
         footer.addWidget(self.open_export_btn)
         footer.addWidget(self.cancel_btn)
@@ -728,11 +747,15 @@ class RenamerPage(QWidget):
             )
 
     def update_summary(self):
-        self.summary_label.setText(self.batch.summary_text())
+        # Quebra de linha só entre as contagens: "0 bloqueados" fica inteiro (nunca "0" numa linha e o resto na outra).
+        parts = self.batch.summary_text().split('  |  ')
+        self.summary_label.setText('  |  '.join(part.replace(' ', '\u00a0') for part in parts))
 
     def update_buttons(self):
         selected = bool(self.tree.selectedItems())
         self.verify_btn.setEnabled(selected and not self.analysis_running)
+        for button in self.approve_buttons:  # aprovam os selecionados: sem seleção (ou durante a análise), nada a fazer
+            button.setEnabled(selected and not self.analysis_running)
         self.edit_btn.setEnabled(len(self.tree.selectedItems()) == 1 and not self.analysis_running)
         self.next_btn.setEnabled(bool(self.batch.attention_count()))
         self.update_next_label()
@@ -779,13 +802,30 @@ class RenamerPage(QWidget):
         if target is None:
             self.set_status('Nenhum arquivo precisa de revisão.')
             return None
+        self.select_only(target)
+        self.set_status(f'Revisar: {self.batch.display_name(target)} ({self.batch.status(target)}).')
+        return target
+
+    def select_only(self, path):
+        """Seleciona só este arquivo, rola a lista até ele e mostra a página dele."""
         self.tree.clearSelection()
-        item = self.items[target]
+        item = self.items[path]
         item.setSelected(True)
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
         self.show_selected()
-        self.set_status(f'Revisar: {self.batch.display_name(target)} ({self.batch.status(target)}).')
+
+    def select_first_to_review(self):
+        """Ao fim da análise, sem nada selecionado: seleciona o primeiro arquivo que pede conferência (ou o primeiro
+        da lista, se nenhum pede) e já mostra a página. Antes, a prévia ficava vazia ("Página 0 de 0") até um clique.
+        Uma seleção feita pelo usuário (durante a análise ou no "Verificar selecionados") fica como está, e a busca e o
+        filtro também: só os arquivos à vista contam."""
+        if self.tree.selectedItems():
+            return None
+        visible = [path for path in self.batch.files if path in self.items and not self.items[path].isHidden()]
+        target = self.batch.next_needing_attention(None, visible) or (visible[0] if visible else None)
+        if target is not None:
+            self.select_only(target)
         return target
 
     def on_filter_changed(self, text):
@@ -922,9 +962,6 @@ class RenamerPage(QWidget):
             self.select_files_btn,
             self.select_folder_btn,
             self.analyze_btn,
-            self.approve_btn,
-            self.approve_atestado_btn,
-            self.approve_declaracao_btn,
             self.export_btn,
             self.filter_combo,
             self.format_combo,
@@ -934,6 +971,8 @@ class RenamerPage(QWidget):
         ):
             widget.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
+        self.cancel_btn.setVisible(busy)
+        self.progress.setVisible(busy)
         self.update_buttons()
 
     def start_analysis(self, selected_only=False):
@@ -1067,6 +1106,8 @@ class RenamerPage(QWidget):
             self.set_status('Análise concluída. Revise os itens antes de exportar.' + note)
         self.update_summary()
         self.apply_filter()
+        if not discard:  # descartada, o lote voltou ao que era antes: a seleção também fica como estava
+            self.select_first_to_review()
         self.schedule_save()
 
     def time_exceeded(self, paths):
@@ -1546,10 +1587,43 @@ class RenamerPage(QWidget):
     # ---- densidade -----------------------------------------------------------------------
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        narrow, short = self.width() < NARROW_BELOW, self.height() < SHORT_BELOW
-        if (narrow, short) == self.density:
+        density = (self.width() < NARROW_BELOW, self.height() < SHORT_BELOW)
+        if density != self.density:
+            self.apply_density(*density)
+        self.fit_toolbar()  # a cada mudança de tamanho: o espaço da barra varia dentro da mesma densidade
+
+    def set_toolbar_dense(self, dense):
+        """A barra de cima com menos espaço em volta das divisórias e menos margem dentro dos botões, com os mesmos
+        textos (as mensagens citam "Verificar selecionados" e "Exportar arquivos" pelo nome)."""
+        if dense == self.toolbar_dense:
             return
+        self.toolbar_dense = dense
+        gap = DENSE_DIVIDER_GAP if dense else DIVIDER_GAP
+        for spacer in self.toolbar_gaps:
+            spacer.changeSize(gap, 0, QSizePolicy.Fixed, QSizePolicy.Minimum)
+        for widget in self.toolbar_buttons:
+            if isinstance(widget, QPushButton):
+                widget.setProperty('dense', dense)
+                widget.style().unpolish(widget)
+                widget.style().polish(widget)
+                widget.updateGeometry()
+        invalidate_layout(self.toolbar_card.layout())
+
+    def fit_toolbar(self):
+        """Os botões da barra de cima nunca ficam cortados. Com a Segoe UI, a barra cabe na janela mínima (780 px) por
+        poucos pixels; com uma fonte mais larga no lugar dela, "Declaração" e "Exportar arquivos" apareciam cortados.
+        A conta usa o tamanho que cada botão pede, então vale com qualquer fonte e escala de tela."""
+        margins = self.shell_layout.contentsMargins()
+        available = self.width() - margins.left() - margins.right()
+        if self._toolbar_need is None:  # medida com a margem normal, refeita quando os textos mudam
+            self.set_toolbar_dense(False)
+            invalidate_layout(self.toolbar_card.layout())  # os textos acabaram de mudar: sem isso, mediria os antigos
+            self._toolbar_need = self.toolbar_card.minimumSizeHint().width()
+        self.set_toolbar_dense(self._toolbar_need > available)
+
+    def apply_density(self, narrow, short):
         self.density = (narrow, short)
+        self._toolbar_need = None  # os textos curtos ("Adicionar", "Pasta") mudam a largura da barra
         self.back_button.set_compact(narrow)
         self.tree.setColumnHidden(2, narrow)
         self.tree.setColumnHidden(3, narrow)

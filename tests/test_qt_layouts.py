@@ -157,6 +157,22 @@ class FlowLayoutTests(unittest.TestCase):
         self.assertTrue(row.stacked)
         self.assertGreaterEqual(hint.width(), row.width() - 2)  # a dica ganha a largura toda
 
+    def test_a_responsive_row_knows_its_height_with_the_hint_before_showing_it(self):
+        """A conta que decide se uma dica escondida volta (nas miniaturas) nunca pode dar menos que a altura de
+        verdade: senão a dica voltaria, não caberia, sairia de novo..."""
+        hint = QLabel('Uma dica longa que precisa de espaço para ser lida sem virar uma coluna de palavras.')
+        hint.setWordWrap(True)
+        row = ResponsiveRow(hint, flow_widget(self.buttons(3)), lead_min=240)
+        self.addCleanup(row.deleteLater)
+        row.show()
+        for width in (row.needed_width() + 60, row.needed_width() - 60, 220):
+            row.resize(width, 400)
+            self.app.processEvents()
+            real = row.heightForWidth(width)
+            estimate = row.height_with_lead(width)
+            self.assertGreaterEqual(estimate, real, width)
+            self.assertLessEqual(estimate - real, 4, width)  # e quase exata: não esconde a dica à toa
+
 
 @unittest.skipUnless(HAS_QT, 'PySide6 não instalado')
 class WindowCase(unittest.TestCase):
@@ -254,11 +270,48 @@ class ToolScreenTests(WindowCase):
                 self.resize(*size)
                 row, hint = parts(page)
                 where = f'{tool_id} {size}'
+                self.assert_nothing_overlaps(page.files_card, where)
+                if hint.isHidden():  # sem altura para ela e uma fileira de miniaturas, a dica sai de cima delas
+                    self.assertEqual(page.picker.grid.toolTip(), hint.text(), where)  # e continua no mouse
+                    continue
                 self.assertGreaterEqual(hint.width(), min(240, row.width()) - 2, where)
                 self.assertGreaterEqual(hint.height(), hint.heightForWidth(hint.width()) - 1, where)  # inteira
-                self.assert_nothing_overlaps(page.files_card, where)
             self.resize(1300, 860)
             self.window.show_home()
+
+    def test_a_whole_row_of_pages_fits_the_smallest_window(self):
+        """Regressão: na janela mínima, a grade das miniaturas ficava com 115 px, menos que uma miniatura (164 px):
+        nenhuma página aparecia inteira. Agora a lista perde os títulos das colunas, a dica sai para a dica do mouse e,
+        nas ferramentas de um arquivo só, a barra fica com dois botões."""
+        for tool_id in ('remove', 'extract', 'organize', 'rotate', 'split'):
+            page = self.window.open_tool(tool_id)
+            page.add_paths([str(self.make_pdf(pages=3))])
+            grid, caption = page.picker.grid, page.picker.caption
+            for size in (scaled(*MINIMUM), scaled(1000, 600)):
+                self.resize(*size)
+                where = f'{tool_id} {size}'
+                self.assertGreaterEqual(grid.viewport().height(), grid.gridSize().height(), where)
+                self.assert_nothing_overlaps(page.files_card, where)
+            self.assertFalse(caption.isHidden(), tool_id)  # janela baixa, mas com altura: a dica fica
+            self.resize(*scaled(*MINIMUM))
+            self.resize(1300, 860)
+            self.assertFalse(page.tree.isHeaderHidden(), tool_id)  # com altura, tudo volta
+            self.assertFalse(caption.isHidden(), tool_id)
+            self.assertEqual(grid.toolTip(), '', tool_id)
+            self.window.show_home()
+
+    def test_a_single_file_tool_has_one_button_to_take_the_file_out(self):
+        """Com um arquivo só, "Remover" e "Limpar tudo" faziam a mesma coisa."""
+        page = self.window.open_tool('remove')
+        page.add_paths([str(self.make_pdf(pages=2))])
+        shown = [button.text() for button in visible_parts(page.bar_buttons, (QPushButton,))]
+        self.assertEqual(shown, ['Trocar arquivo', 'Remover'])
+        page.tree.clearSelection()  # funciona mesmo sem o arquivo selecionado na lista
+        page.clear_button.click()
+        self.assertEqual(page.files, [])
+        merge = self.window.open_tool('merge')
+        merge.add_paths([str(self.make_pdf('a.pdf')), str(self.make_pdf('b.pdf'))])
+        self.assertFalse(merge.remove_button.isHidden())  # com vários, tirar um e tirar todos continuam separados
 
     def test_the_page_to_crop_or_redact_is_never_cut_off_in_a_low_window(self):
         """Regressão: a área da página pedia 320 px de altura; numa janela baixa ela passava da borda do cartão e a
@@ -365,6 +418,18 @@ class RenamerScreenTests(WindowCase):
             card = page.list_head.parentWidget()
             self.assert_nothing_overlaps(card, where)
             self.assert_inside(page.list_head, card, where)
+
+    def test_the_toolbar_buttons_are_never_cut(self):
+        """Regressão: na janela mínima, com uma fonte mais larga que a Segoe UI, "Declaração" e "Exportar arquivos"
+        apareciam cortados. Quando a barra não cabe, os botões perdem margem, não texto."""
+        page = self.window.open_tool('renamer')
+        page.add_candidates([str(self.make_pdf(f'{name}.pdf')) for name in 'ab'])
+        for size in (scaled(*MINIMUM), scaled(900, 600), scaled(1100, 700), scaled(1500, 940)):
+            self.resize(*size)
+            where = f'renamer {size}'
+            self.assert_nothing_overlaps(page.toolbar_card, where)
+            for widget in page.toolbar_buttons:
+                self.assert_inside(widget, page.toolbar_card, where)
 
     def test_the_narrow_window_shortens_the_next_button(self):
         page = self.window.open_tool('renamer')
