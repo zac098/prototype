@@ -32,6 +32,23 @@ class ContentValidationTests(unittest.TestCase):
             document.close()
             self.assertEqual(validate_input_content(path), 'PDF')
 
+    def test_accepts_pdf_with_bytes_before_the_header(self):
+        # Alguns scanners gravam bytes antes do %PDF-; os leitores (e o PyMuPDF) abrem o arquivo normalmente
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'scanner.pdf'
+            document = fitz.open()
+            document.new_page()
+            path.write_bytes(b'LIXO DO SCANNER\r\n' + document.tobytes())
+            document.close()
+            self.assertEqual(validate_input_content(path), 'PDF')
+
+    def test_still_rejects_text_that_only_mentions_the_header(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'falso.pdf'
+            path.write_bytes(b'um texto qualquer que cita %PDF-1.7 mas nao e um PDF')
+            with self.assertRaisesRegex(ValueError, 'inválido ou corrompido'):
+                validate_input_content(path)
+
     def test_accepts_png_with_png_extension(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'imagem.png'

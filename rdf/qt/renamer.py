@@ -451,6 +451,8 @@ class RenamerPage(QWidget):
         self.tree.setItemDelegateForColumn(4, self.status_delegate)
         self.tree.setRootIsDecorated(False)
         self.tree.setUniformRowHeights(True)
+        # Corta no meio: num nome longo continuam visíveis a matrícula (começo) e o mês (fim), o que se confere
+        self.tree.setTextElideMode(Qt.ElideMiddle)
         self.tree.setAlternatingRowColors(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)

@@ -29,7 +29,9 @@ def validate_input_content(path):
     except OSError as exc:
         raise ValueError(f'Não foi possível ler o arquivo: {exc}') from exc
     if suffix == '.pdf':
-        if not header.lstrip().startswith(b'%PDF-'):
+        # Como os leitores de PDF, aceita o cabeçalho em qualquer ponto do primeiro 1 KB: alguns scanners e sistemas
+        # gravam bytes antes dele, e o PDF abre normalmente.
+        if b'%PDF-' not in header:
             if len(header) >= 12 and header[4:8] == b'ftyp':
                 raise ValueError('O arquivo tem extensão PDF, mas o conteúdo real é um vídeo MP4.')
             raise ValueError('O arquivo tem extensão PDF, mas o conteúdo não é um PDF válido.')

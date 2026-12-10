@@ -166,6 +166,10 @@ class LoadingTests(RenamerCase):
         self.assertEqual(self.page.summary_label.text(), '2 arquivos  |  0 prontos  |  0 para revisar  |  2 bloqueados')
         self.assertIn('2 arquivo(s) adicionado(s). Total: 2.', self.page.status_label.text())
 
+    def test_long_names_are_cut_in_the_middle_so_the_month_stays_visible(self):
+        # O que se revisa é a matrícula (começo) e o mês (fim): cortar à direita escondia o mês
+        self.assertEqual(self.page.tree.textElideMode(), Qt.ElideMiddle)
+
     def test_adding_the_same_files_again_does_nothing(self):
         files = self.load('folha100.pdf')
         self.page.add_candidates(files)
