@@ -4,9 +4,13 @@ Nas 20 folhas reais de teste, isso levou a análise de 63 s para 16 s com os mes
 mês iguais em todas). Aqui o Tesseract é simulado, então a suíte roda sem ele.
 """
 
+import errno
 import os
 import unittest
 from unittest import mock
+
+import pytesseract
+from PIL import Image
 
 import _source  # coloca a raiz do projeto no sys.path
 from rdf.core import config, ocr
@@ -60,14 +64,35 @@ class HeaderEarlyExitTests(TempDirTestCase):
 
 
 class TesseractThreadTests(unittest.TestCase):
-    def test_each_tesseract_uses_one_thread_unless_the_user_chose(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('OMP_THREAD_LIMIT', None)
-            config.configure_tesseract('/pasta/que/nao/existe')
-            self.assertEqual(os.environ['OMP_THREAD_LIMIT'], '1')
-        with mock.patch.dict(os.environ, {'OMP_THREAD_LIMIT': '4'}):
-            config.configure_tesseract('/pasta/que/nao/existe')
-            self.assertEqual(os.environ['OMP_THREAD_LIMIT'], '4')
+    """Com mais de uma thread por Tesseract e várias leituras em paralelo, elas disputavam a CPU e o lote inteiro
+    passava do tempo ("Tempo esgotado"): o valor que o sistema trouxer não pode desfazer o limite."""
+
+    def test_each_tesseract_uses_one_thread_whatever_the_system_says(self):
+        for system_value in (None, '1', '4', ''):
+            with self.subTest(system_value=system_value), mock.patch.dict(os.environ):
+                os.environ.pop('OMP_THREAD_LIMIT', None)
+                if system_value is not None:
+                    os.environ['OMP_THREAD_LIMIT'] = system_value
+                config.configure_tesseract('/pasta/que/nao/existe')
+                self.assertEqual(os.environ['OMP_THREAD_LIMIT'], '1')
+
+    def test_the_tesseract_process_receives_the_limit(self):
+        started = []
+
+        def popen(args, **kwargs):
+            started.append(dict(kwargs['env']))
+            raise FileNotFoundError(errno.ENOENT, 'tesseract')
+
+        with mock.patch.dict(os.environ, {'OMP_THREAD_LIMIT': '8'}):
+            with self.assertLogs('rdf', 'INFO') as logs:
+                config.configure_tesseract('/pasta/que/nao/existe')
+            with (
+                mock.patch('pytesseract.pytesseract.subprocess.Popen', side_effect=popen),
+                self.assertRaises(pytesseract.TesseractNotFoundError),
+            ):
+                pytesseract.image_to_string(Image.new('RGB', (8, 8)))
+        self.assertEqual(started[0]['OMP_THREAD_LIMIT'], '1')
+        self.assertIn("OMP_THREAD_LIMIT='8'", logs.output[0])
 
 
 if __name__ == '__main__':

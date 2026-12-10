@@ -177,10 +177,15 @@ OMP_THREADS = '1'  # o RDF já lê vários arquivos em paralelo: cada Tesseract 
 def configure_tesseract(base_dir):
     """Localiza o Tesseract instalado no usuario ou em pastas comuns, sem admin.
 
-    Também limita cada Tesseract a uma thread do OpenMP (se o usuário não escolheu outro valor): com várias leituras
-    em paralelo, cada uma criando uma thread por núcleo, as threads disputavam a CPU e a leitura ficava dezenas de
-    vezes mais lenta. É a recomendação da documentação do Tesseract para rodar vários ao mesmo tempo."""
-    os.environ.setdefault('OMP_THREAD_LIMIT', OMP_THREADS)
+    Também limita cada Tesseract a uma thread do OpenMP, mesmo que o sistema traga outro valor: com várias leituras
+    em paralelo, cada uma criando uma thread por núcleo, as threads disputavam a CPU, a leitura ficava dezenas de
+    vezes mais lenta e o lote inteiro passava do tempo. É a recomendação da documentação do Tesseract para rodar
+    vários ao mesmo tempo. Nem a leitura de uma página por vez (PDF pesquisável) ganha com mais threads: medido em
+    4 núcleos, sem o limite ela ficou um pouco mais lenta e gastou o triplo de CPU."""
+    system_value = os.environ.get('OMP_THREAD_LIMIT')
+    if system_value not in (None, OMP_THREADS):
+        LOGGER.info('OMP_THREAD_LIMIT=%r do sistema ignorado: cada Tesseract usa %s thread.', system_value, OMP_THREADS)
+    os.environ['OMP_THREAD_LIMIT'] = OMP_THREADS
     for exe in tesseract_candidates(base_dir):
         if exe and os.path.isfile(exe):
             import pytesseract  # aqui dentro: só quem procura o Tesseract carrega o pytesseract (e o numpy)
