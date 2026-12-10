@@ -6,4 +6,4 @@
 - python -m rdf: abre o aplicativo
 """
 
-APP_VERSION = "4.5.0"
+APP_VERSION = "4.6.0"

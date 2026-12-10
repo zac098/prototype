@@ -1,5 +1,20 @@
 # Histórico de alterações
 
+## 4.6.0 - Renomeador mais rápido de revisar e telas sem nada cortado
+
+### Novidades
+- **O primeiro arquivo a revisar já vem aberto.** Ao fim da análise, o renomeador seleciona sozinho o primeiro arquivo que precisa de revisão (ou o primeiro da lista) e mostra a página na prévia. Antes a prévia ficava em "Página 0 de 0" até um clique. Se você já tinha selecionado algo, ou está usando a busca ou um filtro, isso é respeitado.
+- **Passo 3 mais claro:** "Aprovar os selecionados como" Folha, Atestado ou Declaração. Os três botões só ficam ativos com arquivos selecionados.
+- **Na tabela do renomeador, o mês não some mais.** Nomes longos agora são encurtados no meio, e não no fim: a matrícula e o mês, que são o que se confere, continuam à vista.
+- Na tela inicial, se a busca só acha ferramentas em outra categoria, a mensagem diz qual filtro está ativo e como buscar em todas.
+
+### Correções
+- Em alguns computadores, a análise das folhas terminava com todos os arquivos em "Tempo esgotado". Agora cada leitura usa só o que precisa do processador, e o lote é lido normalmente.
+- PDFs de alguns scanners, com bytes antes do início do arquivo, eram recusados como "não é um PDF válido", embora abrissem em qualquer leitor. Agora são aceitos.
+- Na janela pequena, nada fica cortado: os botões da barra de cima do renomeador se ajustam em vez de cortar o texto, a mensagem do rodapé quebra a linha e Cancelar e a barra de progresso só aparecem durante a análise.
+- Os filtros por categoria da tela inicial não somem mais na janela estreita (escondidos, o filtro continuava valendo e a busca parecia não achar nada).
+- Em Remover, Extrair, Organizar, Girar e Dividir páginas, a janela mínima agora mostra uma fileira inteira de miniaturas. Nas ferramentas de um arquivo só, um único botão "Remover" no lugar de "Remover" e "Limpar tudo", que faziam a mesma coisa.
+
 ## 4.5.0 - Marca d'água, números, girar e dividir vendo o resultado
 
 ### Novidades
