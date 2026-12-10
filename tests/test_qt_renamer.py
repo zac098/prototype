@@ -828,7 +828,7 @@ class LayoutTests(RenamerCase):
         apertada à toa (ou não apertava quando precisava)."""
         page = self.page
         page.set_toolbar_dense(False)  # com o texto maior (CI do Windows) a barra já começa apertada nesta janela
-        buttons =[widget for widget in page.toolbar_buttons if isinstance(widget, QPushButton)]
+        buttons = [widget for widget in page.toolbar_buttons if isinstance(widget, QPushButton)]
         texts = [button.text() for button in buttons]
         normal = page.toolbar_card.minimumSizeHint().width()
         page.set_toolbar_dense(True)
