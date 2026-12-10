@@ -827,8 +827,8 @@ class LayoutTests(RenamerCase):
         """Regressão: a largura da barra era medida antes de os botões trocarem de texto ou de margem, e a barra ficava
         apertada à toa (ou não apertava quando precisava)."""
         page = self.page
-        self.assertFalse(page.toolbar_dense)
-        buttons = [widget for widget in page.toolbar_buttons if isinstance(widget, QPushButton)]
+        page.set_toolbar_dense(False)  # com o texto maior (CI do Windows) a barra já começa apertada nesta janela
+        buttons =[widget for widget in page.toolbar_buttons if isinstance(widget, QPushButton)]
         texts = [button.text() for button in buttons]
         normal = page.toolbar_card.minimumSizeHint().width()
         page.set_toolbar_dense(True)
