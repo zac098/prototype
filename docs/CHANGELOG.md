@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## 4.7.0 - Planilha com os nomes identificados
+
+### Novidades
+- **Renomear folhas: botão "Planilha".** Gera uma planilha do Excel (.xlsx) com a matrícula, o nome, o mês, o status, o arquivo original e o novo nome de cada folha de ponto com nome identificado, em ordem alfabética, com filtro e cabeçalho fixo. As correções feitas à mão já entram corrigidas, e as folhas a revisar aparecem marcadas na coluna Status. Atestados, declarações e arquivos não lidos ficam de fora.
+- As matrículas saem como texto: zeros à esquerda são mantidos.
+- Se a planilha já estiver aberta no Excel, o arquivo antigo fica intacto e o aviso pede para fechá-la e tentar de novo.
+
 ## 4.6.0 - Renomeador mais rápido de revisar e telas sem nada cortado
 
 ### Novidades
