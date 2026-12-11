@@ -14,10 +14,10 @@ from xml.sax.saxutils import escape
 
 from rdf.core.batch import fold
 
-HEADER = ('Matrícula', 'Nome', 'Mês', 'Status', 'Arquivo original', 'Novo nome')
-WIDTHS = (14, 40, 16, 14, 40, 50)  # em caracteres
+COLUMNS = (('chapa', 'Matrícula'), ('nome', 'Nome'), ('mes', 'Mês'))
+DEFAULT_COLUMNS = tuple(key for key, _label in COLUMNS)
 SHEET_NAME = 'Nomes identificados'
-STATUS_TEXT = {'NAO RECONHECIDO': 'NÃO RECONHECIDO'}
+CONFIRMED = ('OK', 'CORRIGIDO', 'APROVADO')
 _INVALID_XML = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f]')
 
 
@@ -31,26 +31,38 @@ def has_identified_names(batch):
 
 
 def identified_rows(batch):
-    """As linhas (Matrícula, Nome, Mês, Status, Arquivo original, Novo nome) das folhas com nome lido ou corrigido,
-    em ordem de nome e mês. Atestados, declarações e arquivos sem nome ficam de fora."""
+    """Matrícula, nome e mês ({'chapa', 'nome', 'mes', 'review'}) das folhas com nome lido ou corrigido, em ordem de
+    nome e mês. Atestados, declarações e arquivos sem nome ficam de fora. 'review' marca as que ainda não foram
+    conferidas (a planilha não as distingue; a janela de opções avisa quantas são)."""
     rows = []
     for path in batch.files:
         row = batch.rows.get(path)
         if not _identified(row):
             continue
-        status = str(row.get('status') or 'REVISAR')
         rows.append(
-            (
-                str(row.get('chapa') or ''),
-                str(row['nome']).strip(),
-                str(row.get('mes') or ''),
-                STATUS_TEXT.get(status, status),
-                batch.display_name(path),
-                str(row.get('new') or ''),
-            )
+            {
+                'chapa': str(row.get('chapa') or '').strip(),
+                'nome': str(row['nome']).strip(),
+                'mes': str(row.get('mes') or '').strip(),
+                'review': str(row.get('status') or 'REVISAR') not in CONFIRMED,
+            }
         )
-    rows.sort(key=lambda item: (fold(item[1]), fold(item[2]), item[0]))
+    rows.sort(key=lambda item: (fold(item['nome']), fold(item['mes']), item['chapa']))
     return rows
+
+
+def unreviewed_count(batch):
+    """Quantas folhas com nome ainda estão a revisar (os dados delas podem estar errados)."""
+    return sum(row['review'] for row in identified_rows(batch))
+
+
+def column_widths(header, rows):
+    """Largura de cada coluna (em caracteres) pelo texto mais longo, para nenhum nome ficar cortado."""
+    widths = []
+    for index, title in enumerate(header):
+        longest = max([len(str(title)), *(len(str(values[index])) for values in rows)])
+        widths.append(min(80, max(10, round(longest * 1.15) + 3)))
+    return widths
 
 
 def _column(index):
@@ -136,10 +148,11 @@ _STYLES = (  # estilo 0: normal; estilo 1: negrito (o cabeçalho)
 )
 
 
-def write_xlsx(path, header, rows, widths=WIDTHS, sheet_name=SHEET_NAME):
+def write_xlsx(path, header, rows, widths=None, sheet_name=SHEET_NAME):
     """Grava a planilha de uma aba. Grava num temporário e só então troca pelo destino: um erro no meio não deixa
     um arquivo pela metade (nem estraga uma planilha que já estava lá)."""
     path = Path(path)
+    widths = widths or column_widths(header, rows)
     workbook = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
@@ -165,8 +178,12 @@ def write_xlsx(path, header, rows, widths=WIDTHS, sheet_name=SHEET_NAME):
     return path
 
 
-def write_name_sheet(batch, path):
-    """Grava a planilha dos nomes identificados do lote. Devolve quantas linhas (sem o cabeçalho) foram gravadas."""
-    rows = identified_rows(batch)
-    write_xlsx(path, HEADER, rows)
+def write_name_sheet(batch, path, columns=DEFAULT_COLUMNS):
+    """Grava a planilha dos nomes identificados do lote, só com as colunas escolhidas ('chapa', 'nome', 'mes'), sempre
+    nessa ordem. Independe do que está marcado para o nome dos arquivos. Devolve quantas linhas (sem o cabeçalho)."""
+    chosen = [(key, label) for key, label in COLUMNS if key in columns]
+    if not chosen:
+        raise ValueError('Escolha ao menos uma coluna para a planilha.')
+    rows = [tuple(row[key] for key, _label in chosen) for row in identified_rows(batch)]
+    write_xlsx(path, tuple(label for _key, label in chosen), rows)
     return len(rows)

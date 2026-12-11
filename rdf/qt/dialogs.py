@@ -4,6 +4,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -13,9 +15,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
 )
 
+from rdf.core.name_sheet import COLUMNS
 from rdf.core.naming import safe_filename
 from rdf.core.parsing import MONTH_OPTIONS
 from rdf.qt.widgets import SpinBox
@@ -141,6 +146,87 @@ def edit_dialog(parent, row):
         'nome': safe_filename(nome.text()),
         'mes': safe_filename(mes.currentText()),
     }
+
+
+def sheet_columns_dialog(parent, selected, rows):
+    """Escolher as colunas da planilha dos nomes, vendo como ela vai ficar. rows são as linhas de
+    name_sheet.identified_rows. Devolve as chaves marcadas ('chapa', 'nome', 'mes'), na ordem da planilha, ou None se
+    cancelou. Independe do que está marcado para o nome dos arquivos."""
+    dialog, layout = _dialog(parent, 'Planilha dos nomes', 560)
+    layout.addWidget(_heading('O que vai na planilha?'))
+    layout.addWidget(
+        _paragraph(f'Marque as colunas. Abaixo, a planilha como vai ficar: {len(rows)} folha(s), uma por linha.', 520)
+    )
+    checks = {}
+    row_layout = QHBoxLayout()
+    row_layout.setSpacing(18)
+    for key, label in COLUMNS:
+        check = QCheckBox(label)
+        check.setObjectName(f'sheetColumn_{key}')
+        check.setChecked(key in selected)
+        row_layout.addWidget(check)
+        checks[key] = check
+    row_layout.addStretch(1)
+    layout.addLayout(row_layout)
+
+    preview = QTableWidget(len(rows), 0)
+    preview.setObjectName('sheetPreview')
+    preview.setAccessibleName('Prévia da planilha')
+    preview.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    preview.setSelectionMode(QAbstractItemView.NoSelection)
+    preview.setFocusPolicy(Qt.NoFocus)
+    preview.setWordWrap(False)
+    preview.setMinimumHeight(220)
+    preview.horizontalHeader().setStretchLastSection(True)
+    layout.addWidget(preview, 1)
+
+    unreviewed = sum(row['review'] for row in rows)
+    if unreviewed:
+        warning = _paragraph(
+            (
+                '1 dessas folhas ainda está a revisar: entra'
+                if unreviewed == 1
+                else f'{unreviewed} dessas folhas ainda estão a revisar: entram'
+            )
+            + ' com os dados lidos, que podem estar errados.',
+            520,
+        )
+        warning.setProperty('tone', 'review')
+        layout.addWidget(warning)
+    note = QLabel('Marque ao menos uma coluna.')
+    note.setObjectName('hint')
+    layout.addWidget(note)
+    buttons = QDialogButtonBox()
+    save = buttons.addButton('Gerar planilha', QDialogButtonBox.AcceptRole)
+    save.setProperty('variant', 'primary')
+    save.setObjectName('makeSheet')
+    cancel = buttons.addButton('Cancelar', QDialogButtonBox.RejectRole)
+    save.clicked.connect(dialog.accept)
+    cancel.clicked.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    def chosen():
+        return [(key, label) for key, label in COLUMNS if checks[key].isChecked()]
+
+    def refresh():
+        columns = chosen()
+        preview.setColumnCount(len(columns))
+        preview.setHorizontalHeaderLabels([label for _key, label in columns])
+        for line, row in enumerate(rows):
+            for column, (key, _label) in enumerate(columns):
+                preview.setItem(line, column, QTableWidgetItem(row[key]))
+        preview.resizeColumnsToContents()
+        save.setEnabled(bool(columns))
+        note.setVisible(not columns)
+        preview.setVisible(bool(columns))
+
+    for check in checks.values():
+        check.toggled.connect(refresh)
+    refresh()
+    save.setFocus()
+    if dialog.exec() != QDialog.Accepted:
+        return None
+    return tuple(key for key, _label in chosen())
 
 
 def cancel_analysis_dialog(parent):

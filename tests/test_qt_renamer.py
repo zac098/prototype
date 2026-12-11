@@ -998,6 +998,12 @@ class NameSheetTests(RenamerCase):
         (self.tmp / 'saida').mkdir()
         self.suggested = []
         self.page.choose_sheet_path = lambda suggested: (self.suggested.append(suggested), self.sheet_path)[1]
+        self.column_choice = ('chapa', 'nome', 'mes')
+        self.offered = []
+        self.page.choose_sheet_columns = lambda selected, rows: (
+            self.offered.append((selected, rows)),
+            self.column_choice,
+        )[1]
 
     def test_the_button_waits_for_a_name_to_be_identified(self):
         self.assertTrue(self.page.sheet_btn.isHidden())  # lista vazia: nada a pôr na planilha
@@ -1019,14 +1025,34 @@ class NameSheetTests(RenamerCase):
         self.page.edit_selected()
         self.page.sheet_btn.click()
         rows = read_cells(self.sheet_path)
-        self.assertEqual(rows[0][:3], ['Matrícula', 'Nome', 'Mês'])
         self.assertEqual(
-            [row[:4] for row in rows[1:]],
-            [['0200', 'ANA CORRIGIDA', 'ABRIL', 'CORRIGIDO'], ['100', 'PESSOA 100', 'MARÇO', 'OK']],
+            rows, [['Matrícula', 'Nome', 'Mês'], ['0200', 'ANA CORRIGIDA', 'ABRIL'], ['100', 'PESSOA 100', 'MARÇO']]
         )
+        self.assertEqual([row['nome'] for row in self.offered[0][1]], ['ANA CORRIGIDA', 'PESSOA 100'])
         self.assertEqual(self.suggested[0].parent, self.tmp / 'entrada')  # sugere a pasta dos arquivos
         self.assertIn('2 nome(s)', self.page.status_label.text())
         self.assertFalse(self.page.open_export_btn.isHidden())
+
+    def test_the_chosen_columns_win_over_the_file_name_options_and_are_remembered(self):
+        from test_name_sheet import read_cells
+
+        self.load('folha100.pdf')
+        self.analyze_all()
+        self.page.chapa_check.setChecked(False)  # o nome dos arquivos sem matrícula não muda a planilha
+        self.column_choice = ('chapa', 'nome')
+        self.page.export_name_sheet()
+        self.assertEqual(read_cells(self.sheet_path), [['Matrícula', 'Nome'], ['100', 'PESSOA 100']])
+        self.page.export_name_sheet()
+        self.assertEqual(self.offered[1][0], ('chapa', 'nome'))  # a janela volta com a última escolha
+
+    def test_cancelling_the_column_choice_saves_nothing(self):
+        self.load('folha100.pdf')
+        self.analyze_all()
+        self.column_choice = None
+        self.page.export_name_sheet()
+        self.assertEqual(self.suggested, [])
+        self.assertEqual(self.page.status_label.text(), 'Planilha cancelada.')
+        self.assertFalse((self.tmp / 'saida' / 'nomes.xlsx').exists())
 
     def test_the_extension_is_added_and_cancelling_saves_nothing(self):
         self.load('folha100.pdf')
@@ -1046,6 +1072,79 @@ class NameSheetTests(RenamerCase):
             self.page.export_name_sheet()
         self.assertEqual(self.kinds(), ['error'])
         self.assertIn('aberta no Excel', self.messages[-1][2])
+
+
+@unittest.skipUnless(HAS_QT, 'PySide6 não instalado')
+class SheetColumnsDialogTests(unittest.TestCase):
+    """A janela de escolha das colunas, com a prévia da planilha."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app([])
+
+    ROWS = [
+        {'chapa': '0200', 'nome': 'ANA LIMA', 'mes': 'ABRIL', 'review': True},
+        {'chapa': '100', 'nome': 'PESSOA 100', 'mes': 'MARÇO', 'review': False},
+    ]
+
+    def run_dialog(self, selected, act):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QDialog
+
+        from rdf.qt.dialogs import sheet_columns_dialog
+
+        seen = {}
+
+        def drive():
+            dialog = next(w for w in QApplication.topLevelWidgets() if isinstance(w, QDialog) and w.isVisible())
+            seen['dialog'] = dialog
+            act(dialog, seen)
+
+        QTimer.singleShot(0, drive)
+        return sheet_columns_dialog(None, selected, self.ROWS), seen
+
+    @staticmethod
+    def preview(dialog):
+        from PySide6.QtWidgets import QTableWidget
+
+        table = dialog.findChild(QTableWidget, 'sheetPreview')
+        header = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
+        cells = [[table.item(r, c).text() for c in range(table.columnCount())] for r in range(table.rowCount())]
+        return header, cells
+
+    def test_the_preview_follows_the_checkboxes_and_the_choice_comes_back(self):
+        from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton
+
+        def act(dialog, seen):
+            seen['before'] = self.preview(dialog)
+            dialog.findChild(QCheckBox, 'sheetColumn_mes').setChecked(False)
+            seen['after'] = self.preview(dialog)
+            seen['warning'] = any('a revisar' in label.text() for label in dialog.findChildren(QLabel))
+            dialog.findChild(QPushButton, 'makeSheet').click()
+
+        result, seen = self.run_dialog(('chapa', 'nome', 'mes'), act)
+        self.assertEqual(
+            seen['before'],
+            (['Matrícula', 'Nome', 'Mês'], [['0200', 'ANA LIMA', 'ABRIL'], ['100', 'PESSOA 100', 'MARÇO']]),
+        )
+        self.assertEqual(seen['after'], (['Matrícula', 'Nome'], [['0200', 'ANA LIMA'], ['100', 'PESSOA 100']]))
+        self.assertTrue(seen['warning'])  # 1 folha a revisar: a janela avisa
+        self.assertEqual(result, ('chapa', 'nome'))
+
+    def test_nothing_checked_cannot_be_generated(self):
+        from PySide6.QtWidgets import QCheckBox, QPushButton
+
+        def act(dialog, seen):
+            make = dialog.findChild(QPushButton, 'makeSheet')
+            seen['enabled_with_one'] = make.isEnabled()
+            dialog.findChild(QCheckBox, 'sheetColumn_nome').setChecked(False)
+            seen['enabled_with_none'] = make.isEnabled()
+            dialog.reject()
+
+        result, seen = self.run_dialog(('nome',), act)
+        self.assertTrue(seen['enabled_with_one'])
+        self.assertFalse(seen['enabled_with_none'])
+        self.assertIsNone(result)
 
 
 if __name__ == '__main__':

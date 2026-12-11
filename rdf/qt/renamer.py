@@ -141,6 +141,7 @@ class RenamerPage(RenamerUi, QWidget):
         self.preview_cache = OrderedDict()
         self.analysis_started = 0.0
         self.last_export_folder = None
+        self.sheet_columns = name_sheet.DEFAULT_COLUMNS
         self.discarded = False  # a tela saiu (Voltar): o que a análise ainda deixar de temporário é apagado ao fim
         self.setAcceptDrops(True)
 
@@ -199,6 +200,9 @@ class RenamerPage(RenamerUi, QWidget):
 
     def ask_edit(self, row):
         return dialogs.edit_dialog(self, row)
+
+    def choose_sheet_columns(self, selected, rows):
+        return dialogs.sheet_columns_dialog(self, selected, rows)
 
     def ask_cancel_analysis(self):
         return dialogs.cancel_analysis_dialog(self)
@@ -937,10 +941,17 @@ class RenamerPage(RenamerUi, QWidget):
         )
 
     def export_name_sheet(self):
-        """Planilha (.xlsx) com matrícula, nome e mês de cada folha identificada, já com as correções feitas."""
+        """Planilha (.xlsx) de cada folha identificada, já com as correções feitas, com as colunas que o usuário escolher
+        (matrícula, nome, mês), independentemente do que está marcado para o nome dos arquivos."""
         if not name_sheet.has_identified_names(self.batch):
             self.warn('Aviso', 'Nenhum nome identificado ainda. Analise os arquivos primeiro.')
             return
+        rows = name_sheet.identified_rows(self.batch)
+        columns = self.choose_sheet_columns(self.sheet_columns, rows)
+        if not columns:
+            self.set_status('Planilha cancelada.')
+            return
+        self.sheet_columns = columns  # a próxima planilha já vem com a mesma escolha
         folder = self.last_export_folder or Path(self.batch.source(self.batch.files[0])).parent
         suggested = Path(folder) / f'Nomes identificados {datetime.now():%Y-%m-%d}.xlsx'
         chosen = self.choose_sheet_path(suggested)
@@ -951,7 +962,7 @@ class RenamerPage(RenamerUi, QWidget):
         if target.suffix.lower() != '.xlsx':
             target = target.with_name(target.name + '.xlsx')
         try:
-            count = name_sheet.write_name_sheet(self.batch, target)
+            count = name_sheet.write_name_sheet(self.batch, target, columns)
         except PermissionError:
             self.error(
                 'Planilha não salva',

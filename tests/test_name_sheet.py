@@ -8,7 +8,16 @@ from xml.etree import ElementTree
 
 import _source  # coloca a raiz do projeto no sys.path
 from rdf.core.batch import Batch
-from rdf.core.name_sheet import HEADER, has_identified_names, identified_rows, write_name_sheet, write_xlsx
+from rdf.core.name_sheet import (
+    column_widths,
+    has_identified_names,
+    identified_rows,
+    unreviewed_count,
+    write_name_sheet,
+    write_xlsx,
+)
+
+HEADER = ('Matrícula', 'Nome', 'Mês')
 
 NS = {'x': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 
@@ -47,15 +56,16 @@ class IdentifiedRowsTests(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                ('777', 'Ana Lima', 'MARÇO', 'REVISAR', 'a.pdf', ''),
-                ('00123', 'Ícaro Souza', 'OUTUBRO', 'OK', 'b.pdf', 'b-novo.pdf'),
+                {'chapa': '777', 'nome': 'Ana Lima', 'mes': 'MARÇO', 'review': True},
+                {'chapa': '00123', 'nome': 'Ícaro Souza', 'mes': 'OUTUBRO', 'review': False},
             ],
         )
+        self.assertEqual(unreviewed_count(make_batch()), 1)
 
     def test_a_manual_correction_is_what_goes_to_the_sheet(self):
         batch = make_batch()
         batch.correct('/lote/ilegivel.pdf', {'chapa': '555', 'nome': 'Bruno Reis', 'mes': 'MAIO'})
-        names = [row[1] for row in identified_rows(batch)]
+        names = [row['nome'] for row in identified_rows(batch)]
         self.assertEqual(names, ['Ana Lima', 'Bruno Reis', 'Ícaro Souza'])
 
     def test_nothing_identified(self):
@@ -76,7 +86,7 @@ class WriteTests(unittest.TestCase):
     def test_the_sheet_keeps_every_value_as_text(self):
         """Matrícula com zero à esquerda, acentos, sinais de XML e um nome que parece fórmula: tudo volta igual."""
         target = self.tmp / 'nomes.xlsx'
-        rows = [('00123', '=SOMA(1;2) & <b>"x"</b>', 'MARÇO', 'OK', 'ç.pdf', ' espaço ')]
+        rows = [('00123', '=SOMA(1;2) & <b>"x"</b>', ' espaço ')]
         write_xlsx(target, HEADER, rows)
         self.assertEqual(read_cells(target), [list(HEADER), list(rows[0])])
 
@@ -86,11 +96,31 @@ class WriteTests(unittest.TestCase):
         with zipfile.ZipFile(target) as archive:
             sheet = archive.read('xl/worksheets/sheet1.xml').decode('utf-8')
             names = set(archive.namelist())
-        self.assertIn('<autoFilter ref="A1:F3"/>', sheet)
+        self.assertIn('<autoFilter ref="A1:C3"/>', sheet)
         self.assertIn('state="frozen"', sheet)
         self.assertIn('s="1"', sheet.split('<row r="2">')[0])  # só o cabeçalho usa o estilo em negrito
         self.assertNotIn('s="1"', sheet.split('<row r="2">')[1])
         self.assertTrue({'[Content_Types].xml', 'xl/workbook.xml', 'xl/styles.xml'} <= names)
+
+    def test_only_the_chosen_columns_go_in_always_in_the_same_order(self):
+        """A escolha da janela vale sozinha: não depende do que está marcado para o nome dos arquivos."""
+        target = self.tmp / 'nomes.xlsx'
+        batch = make_batch()
+        batch.include_chapa, batch.include_nome, batch.include_mes = False, False, True
+        self.assertEqual(
+            read_cells(target) if write_name_sheet(batch, target) else None,
+            [list(HEADER), ['777', 'Ana Lima', 'MARÇO'], ['00123', 'Ícaro Souza', 'OUTUBRO']],
+        )
+        write_name_sheet(batch, target, ('mes', 'nome'))
+        self.assertEqual(read_cells(target), [['Nome', 'Mês'], ['Ana Lima', 'MARÇO'], ['Ícaro Souza', 'OUTUBRO']])
+        with self.assertRaises(ValueError):
+            write_name_sheet(batch, target, ())
+
+    def test_columns_are_wide_enough_for_the_longest_name(self):
+        long_name = 'SAMUEL RICARDO RIBEIRO CALDEIRA GUIMARAES'
+        widths = column_widths(HEADER, [('113461', long_name, 'setembro')])
+        self.assertGreater(widths[1], len(long_name))
+        self.assertLess(widths[0], widths[1])
 
     def test_saving_over_an_existing_sheet_replaces_it_and_leaves_no_temporary_file(self):
         target = self.tmp / 'nomes.xlsx'
