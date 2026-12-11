@@ -270,10 +270,15 @@ class RenamerUi:
             'Próximo a revisar', 'Selecionar o próximo arquivo que precisa de conferência (F3)'
         )
         self.next_btn.clicked.connect(self.select_next_attention)
+        self.sheet_btn = small_button('Planilha', 'Gerar uma planilha (Excel) com os nomes identificados no lote')
+        self.sheet_btn.setAccessibleName('Gerar planilha com os nomes identificados')
+        self.sheet_btn.clicked.connect(self.export_name_sheet)
         # Título e controles na mesma linha quando cabem; senão, os controles descem para baixo do título e quebram de
         # linha (numa janela média, o título "Arquivos do lote" e o "Próximo a revisar" apareciam cortados).
         title.setMinimumWidth(title.sizeHint().width())
-        self.list_controls = flow_widget([self.search_edit, self.filter_combo, self.next_btn, self.edit_btn], spacing=8)
+        self.list_controls = flow_widget(
+            [self.search_edit, self.filter_combo, self.next_btn, self.edit_btn, self.sheet_btn], spacing=8
+        )
         self.list_head = ResponsiveRow(title, self.list_controls)
         layout.addWidget(self.list_head)
         for sequence, handler in (('Ctrl+L', self.focus_search), ('F3', self.select_next_attention)):

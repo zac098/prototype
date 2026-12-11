@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from rdf.core import analysis_runner, exporter, inputs
+from rdf.core import analysis_runner, exporter, inputs, name_sheet
 from rdf.core.batch import Batch, read_session_file, row_from_result, status_tone
 from rdf.core.fitz_lock import FITZ_LOCK
 from rdf.core.io_files import INPUT_EXTENSIONS
@@ -216,6 +216,12 @@ class RenamerPage(RenamerUi, QWidget):
     def choose_folder(self, title='Escolha a pasta'):
         return QFileDialog.getExistingDirectory(self, title)
 
+    def choose_sheet_path(self, suggested):
+        path, _filter = QFileDialog.getSaveFileName(
+            self, 'Salvar a planilha dos nomes', str(suggested), 'Planilha do Excel (*.xlsx)'
+        )
+        return path
+
     def set_status(self, text):
         self.status_label.setText(text)
         self.status_label.setToolTip(text)
@@ -292,6 +298,9 @@ class RenamerPage(RenamerUi, QWidget):
             button.setEnabled(selected and not self.analysis_running)
         self.edit_btn.setEnabled(len(self.tree.selectedItems()) == 1 and not self.analysis_running)
         self.next_btn.setEnabled(bool(self.batch.attention_count()))
+        # Com a lista vazia não há o que pôr na planilha, e o botão a mais empurraria o convite da lista vazia.
+        self.sheet_btn.setVisible(bool(self.batch.files))
+        self.sheet_btn.setEnabled(not self.analysis_running and name_sheet.has_identified_names(self.batch))
         self.update_next_label()
 
     def update_next_label(self):
@@ -926,6 +935,36 @@ class RenamerPage(RenamerUi, QWidget):
             f'\n- Atestados: {result.separated["Atestados"]}'
             f'\n- Declarações: {result.separated["Declarações"]}{warning}',
         )
+
+    def export_name_sheet(self):
+        """Planilha (.xlsx) com matrícula, nome e mês de cada folha identificada, já com as correções feitas."""
+        if not name_sheet.has_identified_names(self.batch):
+            self.warn('Aviso', 'Nenhum nome identificado ainda. Analise os arquivos primeiro.')
+            return
+        folder = self.last_export_folder or Path(self.batch.source(self.batch.files[0])).parent
+        suggested = Path(folder) / f'Nomes identificados {datetime.now():%Y-%m-%d}.xlsx'
+        chosen = self.choose_sheet_path(suggested)
+        if not chosen:
+            self.set_status('Planilha cancelada.')
+            return
+        target = Path(chosen)
+        if target.suffix.lower() != '.xlsx':
+            target = target.with_name(target.name + '.xlsx')
+        try:
+            count = name_sheet.write_name_sheet(self.batch, target)
+        except PermissionError:
+            self.error(
+                'Planilha não salva',
+                f'Não foi possível gravar "{target.name}". Se ela estiver aberta no Excel, feche-a e tente de novo.',
+            )
+            return
+        except OSError as exc:
+            LOGGER.exception('Falha ao gravar a planilha %s', target)
+            self.error('Planilha não salva', f'Não foi possível gravar "{target.name}":\n{exc}')
+            return
+        self.set_status(f'Planilha com {count} nome(s) salva em {target}')
+        self.last_export_folder = str(target.parent)
+        self.open_export_btn.show()
 
     # ---- sessão --------------------------------------------------------------------------
     def schedule_save(self):

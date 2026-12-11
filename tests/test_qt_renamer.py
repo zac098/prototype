@@ -989,5 +989,64 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(config.SESSION_FILE.exists())
 
 
+class NameSheetTests(RenamerCase):
+    """Botão Planilha: os nomes identificados numa planilha do Excel."""
+
+    def setUp(self):
+        super().setUp()
+        self.sheet_path = str(self.tmp / 'saida' / 'nomes.xlsx')
+        (self.tmp / 'saida').mkdir()
+        self.suggested = []
+        self.page.choose_sheet_path = lambda suggested: (self.suggested.append(suggested), self.sheet_path)[1]
+
+    def test_the_button_waits_for_a_name_to_be_identified(self):
+        self.assertTrue(self.page.sheet_btn.isHidden())  # lista vazia: nada a pôr na planilha
+        self.load('atestado1.pdf', 'outro.pdf')
+        self.assertFalse(self.page.sheet_btn.isHidden() or self.page.sheet_btn.isEnabled())
+        self.analyze_all()
+        self.assertFalse(self.page.sheet_btn.isEnabled())  # atestado e arquivo não lido não têm nome
+        self.load('folha100.pdf')
+        self.analyze_all()
+        self.assertTrue(self.page.sheet_btn.isEnabled())
+
+    def test_the_sheet_lists_the_names_with_the_corrections(self):
+        from test_name_sheet import read_cells
+
+        files = self.load('folha200.pdf', 'folha100.pdf', 'atestado1.pdf')
+        self.analyze_all()
+        self.select(next(path for path in files if 'folha200' in path))
+        self.edit_data = {'chapa': '0200', 'nome': 'ANA CORRIGIDA', 'mes': 'ABRIL'}
+        self.page.edit_selected()
+        self.page.sheet_btn.click()
+        rows = read_cells(self.sheet_path)
+        self.assertEqual(rows[0][:3], ['Matrícula', 'Nome', 'Mês'])
+        self.assertEqual(
+            [row[:4] for row in rows[1:]],
+            [['0200', 'ANA CORRIGIDA', 'ABRIL', 'CORRIGIDO'], ['100', 'PESSOA 100', 'MARÇO', 'OK']],
+        )
+        self.assertEqual(self.suggested[0].parent, self.tmp / 'entrada')  # sugere a pasta dos arquivos
+        self.assertIn('2 nome(s)', self.page.status_label.text())
+        self.assertFalse(self.page.open_export_btn.isHidden())
+
+    def test_the_extension_is_added_and_cancelling_saves_nothing(self):
+        self.load('folha100.pdf')
+        self.analyze_all()
+        self.sheet_path = str(self.tmp / 'saida' / 'nomes')
+        self.page.export_name_sheet()
+        self.assertTrue((self.tmp / 'saida' / 'nomes.xlsx').exists())
+        self.sheet_path = ''
+        self.page.export_name_sheet()
+        self.assertEqual(self.page.status_label.text(), 'Planilha cancelada.')
+        self.assertEqual(self.kinds(), [])
+
+    def test_a_sheet_open_in_excel_gets_a_clear_message(self):
+        self.load('folha100.pdf')
+        self.analyze_all()
+        with mock.patch('rdf.core.name_sheet.os.replace', side_effect=PermissionError(13, 'em uso')):
+            self.page.export_name_sheet()
+        self.assertEqual(self.kinds(), ['error'])
+        self.assertIn('aberta no Excel', self.messages[-1][2])
+
+
 if __name__ == '__main__':
     unittest.main()
