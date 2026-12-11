@@ -1,5 +1,15 @@
 # Histórico de alterações
 
+## 4.7.1 - Planilha dos nomes: você escolhe as colunas
+
+### Novidades
+- **Ao gerar a planilha, uma janela mostra como ela vai ficar.** Marque Matrícula, Nome e Mês (uma, duas ou as três) e a prévia muda na hora. A escolha não depende do que está marcado para o nome dos arquivos, e a próxima planilha já vem com a mesma escolha.
+- A planilha agora tem só essas colunas: saíram Status, Arquivo original e Novo nome.
+- Se alguma folha ainda estiver a revisar, a janela avisa antes de gerar: os dados dela entram como foram lidos.
+
+### Correções
+- Nomes longos não ficam mais cortados na planilha: a largura das colunas acompanha o nome mais longo.
+
 ## 4.7.0 - Planilha com os nomes identificados
 
 ### Novidades
